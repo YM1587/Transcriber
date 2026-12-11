@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +34,8 @@ from typing import List, Optional, Tuple
 import numpy as np
 import gradio as gr
 from faster_whisper import WhisperModel
+import imageio_ffmpeg
+import soundfile as sf
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -106,7 +109,9 @@ class ModelCache:
                     return self._models[size]
             t0 = time.time()
             log_event("model_load_start", size=size)
-            model = WhisperModel(size, device="cuda", compute_type="float16")
+            device = os.environ.get("TRANSCRIBER_DEVICE", "cpu")
+            compute_type = "int8" if device == "cpu" else "auto"
+            model = WhisperModel(size, device=device, compute_type=compute_type)
             log_event("model_load_end", size=size, seconds=round(time.time() - t0, 2))
             with self._lock:
                 self._models[size] = model
@@ -172,15 +177,10 @@ _inference_sem = threading.Semaphore(Config.MAX_CONCURRENT)
 # ─── Audio I/O ──────────────────────────────────────────────────────────────
 
 def probe_duration(path: str) -> float:
-    """Best-effort duration probe via ffprobe (used for progress + guards)."""
+    """Read the duration of the decoded WAV without requiring ffprobe."""
     try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", path],
-            capture_output=True, text=True, timeout=30,
-        )
-        return float(out.stdout.strip() or 0.0)
-    except (subprocess.SubprocessError, ValueError):
+        return float(sf.info(path).duration)
+    except (OSError, RuntimeError, ValueError):
         return 0.0
 
 
@@ -193,7 +193,7 @@ def extract_wav(input_path: str, out_path: str) -> None:
     timestamp drift between the two paths).
     """
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
         "-i", input_path,
         "-ac", "1", "-ar", str(Config.SR),
         "-sample_fmt", "s16",
@@ -587,10 +587,10 @@ css = """
 
 theme = gr.themes.Base(
     primary_hue="slate", neutral_hue="slate",
-    font=gr.themes.GoogleFont("Inter"),
+    font=["Arial", "sans-serif"],
 )
 
-with gr.Blocks(theme=theme, css=css) as demo:
+with gr.Blocks() as demo:
     gr.HTML('<h1 id="title">Free Transcriber</h1>')
     gr.HTML('<p id="sub">Powered by OpenAI Whisper · runs 100% on your machine · '
             'no subscriptions · live partial results</p>')
@@ -668,20 +668,26 @@ with gr.Blocks(theme=theme, css=css) as demo:
     cancel_btn.click(fn=None, cancels=[run_event])
 
     gr.Markdown(
-        "---\nFirst run downloads the Whisper model (~240 MB for `small`). "
+        "---\nFirst use of each model downloads its weights (~500 MB for `small`). "
         "Every run after is fully offline. Partial results stream live while "
         "transcribing."
     )
 
 
-if __name__ == "__main__":
+def main():
     log_event("server_start",
               max_concurrent=Config.MAX_CONCURRENT,
               max_models=Config.MAX_MODELS_IN_CACHE)
     demo.launch(
-        share=False, server_name="0.0.0.0",
+        share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
         server_port=7860, theme=theme, css=css,
+        inbrowser=getattr(sys, "frozen", False) and
+                  os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +
         # a small queue. Tune to your hardware.
         max_threads=Config.MAX_CONCURRENT + 1,
     )
+
+
+if __name__ == "__main__":
+    main()

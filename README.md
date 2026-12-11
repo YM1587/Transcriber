@@ -1,107 +1,75 @@
-# Free Transcriber (optimized)
+# Free Transcriber
 
-100% offline speech-to-text with optional speaker identification.
-- Web UI: `app.py` (Gradio, port 7860) — uses faster-whisper + offline MFCC diarization (no token needed).
-- CLI:    `transcribe_diarize.py` — uses faster-whisper + pyannote diarization (needs a free HuggingFace token).
+Transcribe audio or video on your computer using Whisper. The desktop app opens a local browser page, streams partial text, exports plain text or subtitles, and can estimate speaker labels. Audio stays on your computer. The first use of each Whisper model downloads its weights; later runs can work offline.
 
-## Installation for End Users (No Code Required)
+## Download and run
 
-We provide standalone 1-click executables for Windows, macOS, and Linux. You don't need to install Python or use the command line!
-1. Download the latest executable from the **Releases** page on GitHub.
-2. Double click the downloaded file.
-3. A web UI will automatically open in your default browser.
+Get the archive for your computer from [GitHub Releases](https://github.com/YM1587/Transcriber/releases). Extract **the entire archive** and keep its contents together.
 
-## Installation for Developers
+| Computer | Download | Start |
+| --- | --- | --- |
+| Windows x64 | `FreeTranscriber-Windows-x64.zip` | Double click `FreeTranscriber.exe` inside the extracted folder. |
+| Linux x64 | `FreeTranscriber-Linux-x64.tar.gz` | Extract, then run `./FreeTranscriber/FreeTranscriber` in a terminal. |
+| Mac with Intel chip | `FreeTranscriber-macOS-Intel.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
+| Mac with Apple Silicon | `FreeTranscriber-macOS-Apple-Silicon.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
 
-You can install this project globally via `pip` or run it locally from the source code.
+The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default `small` model requires a download of roughly 500 MB and enough free disk space for its cache. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x FreeTranscriber/FreeTranscriber`.
 
-### 1. Global Install via pip
+## Developers
+
+Python 3.10 or newer is required. Install the app in a virtual environment and start the web UI:
+
 ```bash
-# Clone the repository
-git clone https://github.com/yourusername/transcriber.git
-cd transcriber
-
-# Install as a global package
+python -m venv .venv
+# On Windows: .venv\Scripts\activate
+# On macOS/Linux: source .venv/bin/activate
 pip install .
-
-# Run the web app
 transcriber-web
 ```
 
-### 2. Local Source Install
-```bash
-# 1. install ffmpeg (one time) — macOS:  brew install ffmpeg
-#                                Ubuntu: sudo apt install ffmpeg
-#                                Win:    choco install ffmpeg
-pip install -r requirements.txt
+The web UI listens on `127.0.0.1:7860` by default. Set `GRADIO_SERVER_NAME=0.0.0.0` only when running in a trusted container or server environment. `TRANSCRIBER_DEVICE=cuda` opts into NVIDIA GPU execution when the required CUDA runtime is installed; CPU `int8` is the default.
 
-# 2. run the web UI
-python app.py
-# open http://localhost:7860
+Optional CLI speaker diarization uses pyannote and a Hugging Face token:
+
+```bash
+pip install '.[cli]'
+python transcribe_diarize.py interview.m4a --hf-token YOUR_TOKEN --mode fast
 ```
-*(First run downloads the Whisper model, ~240 MB for `small`. After that it's fully offline.)*
 
-## Building the Standalone Executable
+The CLI still requires a system `ffmpeg` and `ffprobe`; the bundled FFmpeg applies to the desktop web app.
 
-If you want to package the app into a single `.exe` or app bundle for end users:
+## Build desktop archives
+
+PyInstaller builds must run on each target operating system and CPU architecture. GitHub Actions does this in `.github/workflows/build.yml`. You can run the workflow manually for test artifacts. Pushing a version tag such as `v1.0.1` creates a public GitHub Release with the four downloadable archives, after their startup checks pass. The repository must be public for everyone to download them.
+
+For a local build:
 
 ```bash
-# Install build dependencies
-pip install .[build]
-
-# Run the build script
+pip install '.[build]'
 python build.py
+python tools/smoke_bundle.py
+python tools/package_bundle.py Linux-x64  # replace with your OS/architecture label
 ```
-The compiled executable will be available in the `dist/FreeTranscriber/` directory.
 
-## Quick start (Docker)
+The finished archive appears in `release/`. Do not distribute only the executable file; it needs the adjacent `_internal` directory.
+
+## Docker
 
 ```bash
-docker build -t transcriber .
-# mount a volume so the model download is reused next time:
-docker run -p 7860:7860 -v whisper-models:/root/.cache/huggingface transcriber
-# open http://localhost:7860
+docker build -t free-transcriber .
+docker run -p 7860:7860 -v whisper-models:/root/.cache/huggingface free-transcriber
 ```
 
-## CLI with pyannote diarization (optional, needs HF token)
+## Configuration
 
-```bash
-# 1. create a free account at https://huggingface.co
-# 2. accept terms at https://huggingface.co/pyannote/speaker-diarization-3.1
-# 3. get a token at https://huggingface.co/settings/tokens
-pip install pyannote.audio torch
-python transcribe_diarize.py interview.m4a --hf-token hf_YOUR_TOKEN --mode fast
-```
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `TRANSCRIBER_DEVICE` | `cpu` | Set to `cuda` for a configured NVIDIA system. |
+| `TRANSCRIBER_MAX_CONCURRENT` | `1` | Maximum simultaneous transcriptions. |
+| `TRANSCRIBER_MAX_MODELS` | `2` | Number of Whisper models held in memory. |
+| `TRANSCRIBER_MAX_AUDIO_MINUTES` | `180` | Longest accepted audio file. |
+| `TRANSCRIBER_FFMPEG_TIMEOUT` | `600` | Maximum FFmpeg run time in seconds. |
+| `TRANSCRIBER_RESULT_CACHE` | `8` | Number of recent results cached in memory. |
+| `TRANSCRIBER_LOG_LEVEL` | `INFO` | Logging level. |
 
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request. By participating in this project, you agree to abide by our open-source MIT License.
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## Runtime knobs (env vars)
-
-| Variable | Default | What it does |
-|----------|---------|--------------|
-| `TRANSCRIBER_MAX_CONCURRENT` | 1 | Max simultaneous transcriptions (raise on big multi-core boxes) |
-| `TRANSCRIBER_MAX_MODELS` | 2 | Whisper models kept in RAM (LRU eviction) |
-| `TRANSCRIBER_MAX_AUDIO_MINUTES` | 180 | Refuses files longer than this (memory guard) |
-| `TRANSCRIBER_FFMPEG_TIMEOUT` | 600 | ffmpeg seconds before giving up |
-| `TRANSCRIBER_RESULT_CACHE` | 8 | Re-runs of the same file+params return instantly |
-| `TRANSCRIBER_LOG_LEVEL` | INFO | Set to DEBUG for verbose logs |
-
-## What's new in this optimized version
-
-- **Live partial results** — text appears as it's transcribed, no more waiting for the whole file.
-- **Faster** — single audio decode (was decoding twice when diarization was on).
-- **Lower memory** — reads WAV directly via soundfile (no resample waste).
-- **Stable under load** — thread-safe model cache + concurrency limiter.
-- **Never loses work** — diarization failure falls back to plain transcript.
-- **Observable** — structured JSON logs (time-to-first-token, real-time factor, diarization time).
-- **Safer** — ffmpeg timeout, max-duration guard, Docker healthcheck, Cancel button.
-- **Instant re-runs** — result cache keyed on file hash + params.
-
-All transcription-accuracy defaults are unchanged — same quality, better speed/reliability.
+The source code is available under the [MIT license](LICENSE).
