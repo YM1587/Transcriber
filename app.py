@@ -486,6 +486,29 @@ def render_with_speakers(segs, diar_segs) -> str:
     return "\n".join(lines).strip()
 
 
+def describe_duration(seconds: float) -> str:
+    seconds = max(1, round(seconds))
+    if seconds < 90:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    return f"{seconds / 60:.0f} minutes"
+
+
+def describe_result(info, requested_language, diar_segs, seconds) -> str:
+    """One plain sentence or two about a finished transcription."""
+    language = {code: name for name, code in LANGUAGES}.get(info.language,
+                                                            info.language)
+    parts = [language]
+    speakers = len({s[2] for s in diar_segs})
+    if speakers:
+        parts.append(f"{speakers} speaker{'s' if speakers != 1 else ''}")
+    parts.append(f"{describe_duration(info.duration)} of audio")
+    text = f"Done in {describe_duration(seconds)}: {', '.join(parts)}."
+    if not requested_language and info.language_probability < 0.6:
+        text += (f" {language} is a guess. If it is wrong, choose the language "
+                 "and try again.")
+    return text
+
+
 # ─── Diarization ────────────────────────────────────────────────────────────
 
 def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = None):
@@ -613,17 +636,18 @@ def run_transcription(
     vad_silence_ms, vad_pad_ms, names="",
     progress=gr.Progress(),
 ):
-    """Streaming generator: yields partial transcript as segments arrive,
-    then the final formatted transcript + download path at the end.
+    """Streaming generator of (status message, transcript, file path).
+
+    The transcript grows as segments arrive; the path is only set at the end.
     """
     if audio_file is None:
-        yield "Please upload an audio or video file.", None
+        yield "Add a recording first.", "", None
         return
 
     lang = (language or "").strip().lower() or None
     if lang == "yue" and model_size not in CANTONESE_MODELS:
         yield ("Cantonese needs a larger model. Under Speech model, choose "
-               f"{MODELS[DEFAULT_MODEL][0]}."), None
+               f"{MODELS[DEFAULT_MODEL][0]}."), "", None
         return
     # A cleared number field arrives as None.
     if vad_silence_ms is None:
@@ -647,11 +671,11 @@ def run_transcription(
     if cached is not None:
         log_event("cache_hit", key=str(key))
         progress(1.0, desc="Cached result")
-        display, text, path = cached
+        status, text, path = cached
         if not os.path.exists(path):  # temp files get cleaned up under us
             path = write_transcript(text, os.path.splitext(path)[1].lstrip("."))
-            _result_cache.put(key, (display, text, path))
-        yield display, path
+            _result_cache.put(key, (status, text, path))
+        yield status, text, path
         return
 
     # The queue's concurrency_limit decides how many of these run at once. Do not
@@ -665,7 +689,7 @@ def run_transcription(
     except Exception as e:
         log_event("request_error", error=str(e))
         logger.exception("transcription failed")
-        yield f"Error: {e}", None
+        yield f"Error: {e}", "", None
 
 
 def _transcribe_stream(
@@ -682,13 +706,13 @@ def _transcribe_stream(
         try:
             extract_wav(audio_file, wav_path)
         except Exception as e:
-            yield f"Audio extraction failed: {e}", None
+            yield f"This file could not be read as audio: {e}", "", None
             return
 
         duration = probe_duration(wav_path)
         if duration and duration > Config.MAX_AUDIO_MINUTES * 60:
             yield (f"File too long ({duration/60:.0f} min > "
-                   f"{Config.MAX_AUDIO_MINUTES} min limit). Split it first."), None
+                   f"{Config.MAX_AUDIO_MINUTES} min limit). Split it first."), "", None
             return
 
         # 2) Load model (cached) and start transcription.
@@ -696,8 +720,8 @@ def _transcribe_stream(
         if not is_downloaded(model_size):
             size = MODELS[model_size][1] if model_size in MODELS else "large"
             yield (f"Downloading the speech model ({size}). This happens once and "
-                   "can take several minutes on a slow connection.\n\n"
-                   "Transcription starts by itself when it finishes."), None
+                   "can take several minutes on a slow connection. Transcription "
+                   "starts by itself when it finishes."), "", None
         model = get_model(model_size)
 
         progress(0.15, desc="Transcribing…")
@@ -747,7 +771,7 @@ def _transcribe_stream(
                     desc=(f"Transcribing… {seg.end/60:.1f}/{duration/60:.1f} min"
                           if duration else "Transcribing…"),
                 )
-                yield "\n".join(preview_lines), None
+                yield "Writing down what is said…", "\n".join(preview_lines), None
                 last_yield = now
 
         trans_seconds = time.time() - t_trans_start
@@ -760,7 +784,7 @@ def _transcribe_stream(
                   first_segment_s=round(t_first, 2) if t_first else None)
 
         if not collected:
-            yield "No speech detected.", None
+            yield "No speech was found in this recording.", "", None
             return
 
         # 4) Optional diarization (failure -> fall back to plain, never lose work).
@@ -792,27 +816,19 @@ def _transcribe_stream(
         ext = "srt" if output_format == "SRT subtitles" else "txt"
         stable_path = write_transcript(transcript_text, ext)
 
-        n_spk = len({s[2] for s in diar_segs}) if diar_segs else 0
-        summary = (
-            f"Language: {info.language.upper()} "
-            f"({info.language_probability:.0%}) | "
-            f"Audio: {info.duration/60:.1f} min"
-            + (f" | {n_spk} speakers" if n_spk else "")
-            + f" | {trans_seconds:.1f}s ({info.duration/trans_seconds:.1f}x)"
-        )
+        status = describe_result(info, lang, diar_segs, time.time() - req_t0)
         if diar_error:
-            summary += (f"\nSpeaker identification failed: {diar_error}. "
-                        "Showing the transcript without speaker labels.")
+            status += (f" Speaker identification failed: {diar_error}. "
+                       "Showing the transcript without speaker labels.")
         progress(1.0, desc="Done!")
-        display = f"{summary}\n\n{transcript_text}"
 
         # Cache for instant re-runs.
         if cache_key[0] is not None and not diar_error:
-            _result_cache.put(cache_key, (display, transcript_text, stable_path))
+            _result_cache.put(cache_key, (status, transcript_text, stable_path))
 
         log_event("request_done",
                   total_seconds=round(time.time() - req_t0, 2))
-        yield display, stable_path
+        yield status, transcript_text, stable_path
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────
@@ -972,6 +988,7 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
                                elem_id="stop")
 
     with gr.Column(elem_id="result"):
+        status_text = gr.Markdown("", elem_id="status")
         output_text = gr.Textbox(
             label="Your transcript", lines=8, max_lines=24, interactive=False,
             elem_id="transcript", buttons=["copy"],
@@ -997,7 +1014,8 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
     run_event = run_btn.click(
         fn=run_transcription,
         inputs=inputs,
-        outputs=[output_text, download_file],
+        outputs=[status_text, output_text, download_file],
+        show_progress_on=output_text,
         concurrency_limit=Config.MAX_CONCURRENT,
     )
     run_event.then(

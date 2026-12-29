@@ -58,9 +58,10 @@ def model(monkeypatch, tmp_path):
 
 def run(wav, fmt="Plain text", diar=False, speakers=0, silence=300, pad=200,
         lang="", size="tiny"):
-    return list(app.run_transcription(
+    status, text, path = list(app.run_transcription(
         wav, size, list(app.SPEED_PRESETS)[1], lang, fmt, diar, speakers,
         silence, pad, progress=lambda *a, **k: None))[-1]
+    return f"{status} {text}".strip(), path
 
 
 def speakers_in(result):
@@ -297,7 +298,7 @@ def test_falls_back_to_processor_when_the_graphics_card_fails(monkeypatch):
 def test_download_message_only_when_needed(wav, model, monkeypatch):
     def messages():
         monkeypatch.setattr(app, "_result_cache", app.ResultCache(8))
-        return [text for text, _ in app.run_transcription(
+        return [status for status, _, _ in app.run_transcription(
             wav, "small", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
             300, 200, progress=lambda *a, **k: None)]
     assert not any("Downloading" in text for text in messages())
@@ -323,3 +324,18 @@ def test_abandoned_job_does_not_block_the_next_one(wav, model):
     worker.start()
     worker.join(10)
     assert results and "line 5" in results[0][0]
+
+
+def test_transcript_holds_only_what_was_said(wav, model):
+    status, text, path = list(app.run_transcription(
+        wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", True, 2,
+        300, 200, progress=lambda *a, **k: None))[-1]
+    assert status.startswith("Done in 1 second: English, 2 speakers, 12 seconds")
+    assert "English" not in text and text == Path(path).read_text(encoding="utf-8")
+
+
+def test_uncertain_language_is_pointed_out():
+    info = SimpleNamespace(language="sw", language_probability=0.4, duration=300)
+    assert "Swahili is a guess" in app.describe_result(info, None, [], 5)
+    assert "guess" not in app.describe_result(info, "sw", [], 5)
+    assert "5 minutes of audio" in app.describe_result(info, "sw", [], 5)
