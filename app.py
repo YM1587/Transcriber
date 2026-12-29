@@ -246,13 +246,11 @@ def render_timestamped(segs) -> str:
 
 def render_srt(segs) -> str:
     lines: List[str] = []
-    for i, s in enumerate(segs, 1):
-        t = s.text.strip()
-        if not t:
-            continue
+    spoken = [s for s in segs if s.text.strip()]
+    for i, s in enumerate(spoken, 1):
         lines += [str(i),
                   f"{format_timestamp(s.start)} --> {format_timestamp(s.end)}",
-                  t, ""]
+                  s.text.strip(), ""]
     return "\n".join(lines)
 
 
