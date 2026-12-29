@@ -196,3 +196,11 @@ def test_short_segment_gets_nearest_speaker():
     assert app.assign_speaker(4.7, 4.9, turns) == "SPEAKER_01"
     assert app.assign_speaker(2.1, 2.3, turns) == "SPEAKER_00"
     assert app.assign_speaker(1, 6.5, turns) == "SPEAKER_01"
+
+
+def test_cli_help_works_without_pyannote(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "pyannote.audio", None)
+    monkeypatch.setattr(sys, "argv", ["transcribe_diarize.py", "--help"])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 0 and "--hf-token" in capsys.readouterr().out

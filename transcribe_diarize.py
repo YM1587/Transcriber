@@ -278,8 +278,6 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
 def main() -> None:
     logging.basicConfig(level=os.environ.get("TRANSCRIBER_LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(message)s")
-    check_deps()
-
     parser = argparse.ArgumentParser(description="Transcribe with speaker labels.")
     parser.add_argument("input", help="Audio or video file")
     parser.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"),
@@ -293,6 +291,7 @@ def main() -> None:
                         help="Number of speakers if you know it (helps accuracy)")
     parser.add_argument("--outdir", default=None)
     args = parser.parse_args()
+    check_deps()
 
     if not args.hf_token:
         sys.exit(
