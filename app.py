@@ -100,6 +100,17 @@ SPEED_PRESETS = {
     "turbo    (quickest, minor accuracy drop)": dict(beam_size=1, best_of=1),
 }
 
+# Speech models offered in the UI: name -> (label, download size).
+MODELS = {
+    "large-v3-turbo": ("Recommended", "1.6 GB"),
+    "large-v3": ("Largest and slowest", "3 GB"),
+    "small": ("Small, for older computers", "500 MB"),
+    "base": ("Very small, for rough drafts", "150 MB"),
+    "tiny": ("Smallest, least accurate", "80 MB"),
+}
+DEFAULT_MODEL = "large-v3-turbo"
+CANTONESE_MODELS = ("large-v3-turbo", "large-v3")
+
 # Language names offered in the UI -> codes accepted by Whisper.
 LANGUAGES = [
     ("Auto-detect", ""),
@@ -118,7 +129,7 @@ LANGUAGES = [
     ("Breton", "br"),
     ("Bulgarian", "bg"),
     ("Burmese", "my"),
-    ("Cantonese (large-v3 only)", "yue"),
+    ("Cantonese", "yue"),
     ("Catalan", "ca"),
     ("Chinese", "zh"),
     ("Croatian", "hr"),
@@ -609,8 +620,9 @@ def run_transcription(
         return
 
     lang = (language or "").strip().lower() or None
-    if lang == "yue" and model_size != "large-v3":
-        yield "Cantonese needs the large-v3 model. Pick it under Model size.", None
+    if lang == "yue" and model_size not in CANTONESE_MODELS:
+        yield ("Cantonese needs a larger model. Under Speech model, choose "
+               f"{MODELS[DEFAULT_MODEL][0]}."), None
         return
     # A cleared number field arrives as None.
     if vad_silence_ms is None:
@@ -888,9 +900,10 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
                     info="Type to search the list",
                 )
                 model_size = gr.Dropdown(
-                    ["tiny", "base", "small", "medium", "large-v3"],
-                    value="small", label="Speech model",
-                    info="Larger models are more accurate but slower",
+                    [(f"{label} ({size} download)", name)
+                     for name, (label, size) in MODELS.items()],
+                    value=DEFAULT_MODEL, label="Speech model",
+                    info="Downloaded once, the first time you use it",
                 )
                 output_format = gr.Radio(
                     [("Plain text", "Plain text"),

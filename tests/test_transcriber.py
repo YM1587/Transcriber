@@ -126,8 +126,9 @@ def test_language_choices_match_whisper():
     assert sorted(codes) == sorted(_LANGUAGE_CODES)
 
 
-def test_cantonese_needs_large_v3(wav, model):
-    assert "large-v3" in run(wav, lang="yue")[0] and not model
+def test_cantonese_needs_a_large_model(wav, model):
+    assert "larger model" in run(wav, lang="yue")[0] and not model
+    assert "line 0" in run(wav, lang="yue", size="large-v3-turbo")[0]
 
 
 def test_transcribe_button_uses_concurrency_setting():
