@@ -42,6 +42,9 @@ from pathlib import Path
 
 import numpy as np  # noqa: F401  (kept for parity / future embedding work)
 
+# pyannote sends usage metrics unless told otherwise; it reads this at import.
+os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
+
 # ─── Config / logging ───────────────────────────────────────────────────────
 
 logger = logging.getLogger("transcriber.cli")
