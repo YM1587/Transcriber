@@ -327,12 +327,12 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
 
     if not valid_segs:
         return []
-    if len(valid_segs) == 1:
-        return [(valid_segs[0].start, valid_segs[0].end, "SPEAKER_00")]
+    # 0 / None means auto-detect; 1 is a real answer, not a request to guess.
+    n = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
+    if n == 1 or len(valid_segs) == 1:
+        return [(seg.start, seg.end, "SPEAKER_00") for seg in valid_segs]
 
     X = StandardScaler().fit_transform(np.asarray(embeddings))
-
-    n = int(num_speakers) if num_speakers and int(num_speakers) > 1 else None
 
     if n is None:
         # Determine the number of speakers automatically using the Silhouette Coefficient
