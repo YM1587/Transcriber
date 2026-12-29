@@ -34,6 +34,8 @@ def build_executable():
         "--onedir",             # Create a one-folder bundle containing an executable
         # Note: --onefile is not recommended for gradio/whisper as it unpacks 
         # hundreds of megabytes on every run, making it extremely slow to start.
+        f"--add-data={os.path.abspath('transcriber_assets')}{os.pathsep}transcriber_assets",
+        f"--icon={os.path.abspath('transcriber_assets/icon.ico')}",
         "--collect-all=faster_whisper", 
         "--collect-all=gradio",
         "--collect-all=librosa",

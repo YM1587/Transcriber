@@ -50,3 +50,7 @@ transcriber-web = "app:main"
 
 [tool.setuptools]
 py-modules = ["app", "transcribe_diarize"]
+packages = ["transcriber_assets"]
+
+[tool.setuptools.package-data]
+transcriber_assets = ["*"]

@@ -252,3 +252,8 @@ def test_names_are_passed_to_whisper_and_cached_separately(wav, model):
     go(" Mbeumo,\n De Ligt ")
     go("")
     assert [call["hotwords"] for call in model] == ["Mbeumo, De Ligt", None]
+
+
+def test_icon_files_exist():
+    assert (app.ASSETS / "icon.ico").is_file()
+    assert app.ICON_SVG.startswith("<svg")

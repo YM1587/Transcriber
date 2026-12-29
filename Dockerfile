@@ -27,6 +27,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application source files
 COPY app.py .
 COPY transcribe_diarize.py .
+COPY transcriber_assets ./transcriber_assets
 
 # Expose the Gradio port
 EXPOSE 7860

@@ -32,6 +32,7 @@ import threading
 import time
 import subprocess
 from collections import OrderedDict
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 # Gradio reports usage analytics unless told otherwise; it reads this at import.
@@ -70,6 +71,8 @@ import gradio as gr
 from faster_whisper import WhisperModel
 import imageio_ffmpeg
 import soundfile as sf
+
+ASSETS = Path(__file__).resolve().parent / "transcriber_assets"
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -767,6 +770,7 @@ def _transcribe_stream(
 css = """
 .gradio-container { max-width: 860px !important; margin: 0 auto; }
 #title  { text-align: center; padding: 24px 0 4px; }
+#title svg { display: inline-block; width: 1.4em; height: 1.4em; vertical-align: middle; }
 #sub    { text-align: center; color: #64748b; margin-bottom: 20px; font-size:.95rem; }
 #run-btn { background: #1e293b !important; border: none !important; }
 #run-btn:hover { background: #334155 !important; }
@@ -777,8 +781,10 @@ theme = gr.themes.Base(
     font=["Arial", "sans-serif"],
 )
 
-with gr.Blocks() as demo:
-    gr.HTML('<h1 id="title">Free Transcriber</h1>')
+ICON_SVG = (ASSETS / "icon.svg").read_text(encoding="utf-8")
+
+with gr.Blocks(title="Free Transcriber") as demo:
+    gr.HTML(f'<h1 id="title">{ICON_SVG} Free Transcriber</h1>')
     gr.HTML('<p id="sub">Powered by OpenAI Whisper · runs 100% on your machine · '
             'no subscriptions · live partial results</p>')
 
@@ -881,7 +887,7 @@ def main():
         share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
         # Port: GRADIO_SERVER_PORT if set, else the first free one from 7860 up,
         # so opening the app twice works.
-        theme=theme, css=css,
+        theme=theme, css=css, favicon_path=ASSETS / "icon.ico",
         inbrowser=getattr(sys, "frozen", False) and
                   os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +
