@@ -257,3 +257,9 @@ def test_names_are_passed_to_whisper_and_cached_separately(wav, model):
 def test_icon_files_exist():
     assert (app.ASSETS / "icon.ico").is_file()
     assert app.ICON_SVG.startswith("<svg")
+
+
+def test_page_styles_load_without_internet():
+    css = app.load_css()
+    assert css.count("data:font/woff2;base64,") == 2 and "http" not in css
+    app.make_theme()

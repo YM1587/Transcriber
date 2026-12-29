@@ -1,0 +1,51 @@
+/* Ballpoint ink and highlighter on cool paper. Yellow marks captured speech only. */
+:root {
+  --page: #e8ecf4; --sheet: #ffffff; --ink: #1b2347; --soft: #56607f;
+  --line: #c9d0e0; --field: #f5f7fb; --pen: #1f2f86; --pen-deep: #16226a;
+  --marker: #ffdd3c; --on-pen: #ffffff; --stop: #a3262a;
+}
+.dark {
+  --page: #141a33; --sheet: #1d2545; --ink: #eef1fb; --soft: #aab4d6;
+  --line: #3a4570; --field: #171e3a; --pen: #aebcff; --pen-deep: #c7d1ff;
+  --marker: #ffdd3c; --on-pen: #141a33; --stop: #ff9d9d;
+}
+
+.gradio-container { max-width: none !important; }
+.gradio-container > main { max-width: 1240px !important; margin: 0 auto !important; padding: 28px 24px 40px !important; }
+
+/* Header */
+#masthead { padding: 0 !important; margin-bottom: 8px; }
+#masthead .row { display: flex; align-items: center; gap: 16px; }
+#masthead svg { width: 52px; height: 52px; flex: none; }
+#masthead h1 { font-size: 1.75rem; font-weight: 750; line-height: 1.1; letter-spacing: -.015em; margin: 0; color: var(--ink); }
+#masthead p { margin: 4px 0 0; color: var(--soft); font-size: 1rem; }
+
+/* The two halves: settings, and the sheet the transcript is written on */
+#desk { gap: 24px; align-items: stretch; }
+#controls, #sheet { gap: 16px; }
+#recording { min-height: 132px; border: 2px dashed var(--line) !important; border-radius: 12px !important; }
+#recording:hover, #recording:focus-within { border-color: var(--pen) !important; }
+
+#transcript { border: 1px solid var(--line) !important; border-radius: 4px !important; border-top: 6px solid var(--marker) !important; padding: 20px 24px !important; flex-grow: 1; }
+#transcript textarea {
+  background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 4px 0 0 !important;
+  font-size: 1.125rem; line-height: 1.65; color: var(--ink); min-height: 460px; max-width: 72ch;
+}
+#transcript textarea::selection { background: var(--marker); color: #1b2347; }
+
+#go { font-size: 1.125rem; font-weight: 700; min-height: 52px; }
+#stop { min-height: 52px; }
+#save { min-height: 48px; }
+#save:disabled, #save.disabled { opacity: .5; }
+
+.gradio-container :is(button, input, textarea, a, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--pen) !important; outline-offset: 2px;
+}
+@media (max-width: 800px) {
+  .gradio-container > main { padding: 16px 12px 28px !important; }
+  #transcript { padding: 16px !important; }
+  #transcript textarea { min-height: 260px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

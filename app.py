@@ -20,6 +20,7 @@ Speaker diarization uses librosa MFCCs + sklearn clustering — fully offline.
 from __future__ import annotations
 
 import atexit
+import base64
 import hashlib
 import json
 import logging
@@ -767,112 +768,171 @@ def _transcribe_stream(
 
 # ── UI ───────────────────────────────────────────────────────────────────────
 
-css = """
-.gradio-container { max-width: 860px !important; margin: 0 auto; }
-#title  { text-align: center; padding: 24px 0 4px; }
-#title svg { display: inline-block; width: 1.4em; height: 1.4em; vertical-align: middle; }
-#sub    { text-align: center; color: #64748b; margin-bottom: 20px; font-size:.95rem; }
-#run-btn { background: #1e293b !important; border: none !important; }
-#run-btn:hover { background: #334155 !important; }
-"""
+def load_css() -> str:
+    """Page styles with the font built in, so nothing is fetched online."""
+    faces = ""
+    for name, characters in (
+        ("font-latin-ext", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, "
+                           "U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF"),
+        ("font-latin", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, "
+                       "U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122"),
+    ):
+        data = base64.b64encode((ASSETS / f"{name}.woff2").read_bytes()).decode()
+        faces += ("@font-face { font-family: 'Atkinson Hyperlegible Next'; "
+                  "font-weight: 200 800; font-display: swap; "
+                  f"src: url(data:font/woff2;base64,{data}) format('woff2'); "
+                  f"unicode-range: {characters}; }}\n")
+    return faces + (ASSETS / "style.css").read_text(encoding="utf-8")
 
-theme = gr.themes.Base(
-    primary_hue="slate", neutral_hue="slate",
-    font=["Arial", "sans-serif"],
-)
+
+def make_theme():
+    """Point Gradio's own colours at the variables in style.css."""
+    both = dict(
+        body_background_fill="var(--page)", body_text_color="var(--ink)",
+        body_text_color_subdued="var(--soft)",
+        background_fill_primary="var(--sheet)", background_fill_secondary="var(--field)",
+        border_color_primary="var(--line)", border_color_accent="var(--pen)",
+        color_accent_soft="var(--field)",
+        block_background_fill="var(--sheet)", block_border_color="var(--line)",
+        block_title_text_color="var(--ink)", block_label_text_color="var(--ink)",
+        block_label_background_fill="var(--sheet)", block_info_text_color="var(--soft)",
+        input_background_fill="var(--field)", input_border_color="var(--line)",
+        input_border_color_focus="var(--pen)", input_placeholder_color="var(--soft)",
+        checkbox_background_color="var(--sheet)", checkbox_border_color="var(--soft)",
+        checkbox_background_color_selected="var(--pen)",
+        checkbox_border_color_selected="var(--pen)",
+        checkbox_label_background_fill="var(--field)",
+        checkbox_label_background_fill_selected="var(--field)",
+        checkbox_label_text_color="var(--ink)",
+        checkbox_label_text_color_selected="var(--ink)",
+        checkbox_label_border_color="var(--line)",
+        checkbox_label_border_color_selected="var(--pen)",
+        button_primary_background_fill="var(--pen)",
+        button_primary_background_fill_hover="var(--pen-deep)",
+        button_primary_text_color="var(--on-pen)",
+        button_primary_border_color="var(--pen)",
+        button_secondary_background_fill="var(--sheet)",
+        button_secondary_background_fill_hover="var(--field)",
+        button_secondary_text_color="var(--ink)",
+        button_secondary_border_color="var(--line)",
+        button_cancel_background_fill="var(--sheet)",
+        button_cancel_background_fill_hover="var(--field)",
+        button_cancel_text_color="var(--stop)",
+        button_cancel_border_color="var(--line)",
+    )
+    return gr.themes.Base(
+        font=["Atkinson Hyperlegible Next", "system-ui", "sans-serif"],
+    ).set(
+        **both, **{f"{name}_dark": value for name, value in both.items()},
+        block_title_text_weight="650", block_radius="10px", input_radius="8px",
+        block_border_width="1px", input_border_width="1px",
+        checkbox_label_border_width="1px", button_border_width="1px",
+    )
+
 
 ICON_SVG = (ASSETS / "icon.svg").read_text(encoding="utf-8")
 
-with gr.Blocks(title="Free Transcriber") as demo:
-    gr.HTML(f'<h1 id="title">{ICON_SVG} Free Transcriber</h1>')
-    gr.HTML('<p id="sub">Powered by OpenAI Whisper · runs 100% on your machine · '
-            'no subscriptions · live partial results</p>')
+with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
+    gr.HTML(f"""<div class="row">{ICON_SVG}<div><h1>Free Transcriber</h1>
+        <p>Turn recordings into text. Your files never leave this computer.</p>
+        </div></div>""", elem_id="masthead")
 
-    with gr.Row():
-        with gr.Column(scale=3):
+    with gr.Row(elem_id="desk"):
+        with gr.Column(scale=2, min_width=340, elem_id="controls"):
             audio_input = gr.File(
-                label="Audio or Video File",
+                label="Recording (audio or video)", elem_id="recording", height=150,
                 file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
                             ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
                             ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
                             ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
             )
-        with gr.Column(scale=2):
-            model_size = gr.Dropdown(
-                ["tiny", "base", "small", "medium", "large-v3"],
-                value="small", label="Model size",
-                info="larger = more accurate, slower",
-            )
-            speed_choice = gr.Dropdown(
-                list(SPEED_PRESETS.keys()),
-                value=list(SPEED_PRESETS.keys())[1],
-                label="Speed mode",
-            )
-            language = gr.Dropdown(
-                LANGUAGES, value="", label="Language",
-                info="type to search",
-            )
-            names = gr.Textbox(
-                label="Names and special terms (optional)",
-                placeholder="e.g. Mbeumo, De Ligt, Lammens",
-                info="helps with spelling; separate with commas",
-                max_lines=2,
-            )
-            output_format = gr.Radio(
-                ["Plain text", "Timestamped text", "SRT subtitles"],
-                value="Plain text", label="Output format",
-            )
+            with gr.Row():
+                run_btn = gr.Button("Transcribe", variant="primary", scale=3,
+                                    min_width=160, elem_id="go")
+                cancel_btn = gr.Button("Cancel", variant="stop", scale=1,
+                                       min_width=90, elem_id="stop")
+            with gr.Group():
+                language = gr.Dropdown(
+                    LANGUAGES, value="", label="Language spoken",
+                    info="Type to search the list",
+                )
+                model_size = gr.Dropdown(
+                    ["tiny", "base", "small", "medium", "large-v3"],
+                    value="small", label="Speech model",
+                    info="Larger models are more accurate but slower",
+                )
+                output_format = gr.Radio(
+                    [("Plain text", "Plain text"),
+                     ("Text with times", "Timestamped text"),
+                     ("Subtitles (.srt)", "SRT subtitles")],
+                    value="Plain text", label="Save as",
+                )
+                names = gr.Textbox(
+                    label="Names and special terms",
+                    placeholder="e.g. Mbeumo, De Ligt, Lammens",
+                    info="Optional. Helps with spelling; separate with commas",
+                    max_lines=2,
+                )
+                enable_diarization = gr.Checkbox(
+                    label="Label who is speaking", value=False
+                )
+                num_speakers = gr.Number(
+                    label="How many people speak?", visible=False,
+                    info="More reliable if you enter it. 0 works it out for you",
+                    value=0, minimum=0, maximum=20, precision=0,
+                )
+            with gr.Accordion("More settings", open=False):
+                speed_choice = gr.Dropdown(
+                    list(SPEED_PRESETS.keys()),
+                    value=list(SPEED_PRESETS.keys())[1],
+                    label="Speed or accuracy",
+                )
+                vad_silence_ms = gr.Number(
+                    label="Pause that starts a new segment (milliseconds)",
+                    value=DEFAULT_VAD_SILENCE_MS,
+                    minimum=50, maximum=2000, precision=0,
+                    info="Lower gives more, shorter segments",
+                )
+                vad_pad_ms = gr.Number(
+                    label="Audio kept around speech (milliseconds)",
+                    value=DEFAULT_VAD_PAD_MS,
+                    minimum=0, maximum=500, precision=0,
+                    info="Raise it if the start or end of words is cut off",
+                )
 
-    with gr.Accordion("Speaker identification — who said what", open=False):
-        gr.Markdown(
-            "Labels each speaker as SPEAKER_00, SPEAKER_01, etc.\n\n"
-            "**No token or internet needed** — uses MFCC voice fingerprinting + "
-            "clustering, runs fully offline."
-        )
-        enable_diarization = gr.Checkbox(
-            label="Enable speaker identification", value=False
-        )
-        num_speakers = gr.Number(
-            label="Number of speakers (0 = auto-detect)",
-            value=0, minimum=0, maximum=20, precision=0,
-        )
-
-    with gr.Accordion("Advanced (VAD / performance)", open=False):
-        vad_silence_ms = gr.Number(
-            label="Min silence to split (ms)", value=DEFAULT_VAD_SILENCE_MS,
-            minimum=50, maximum=2000, precision=0,
-            info="Lower = more, shorter segments. Higher = fewer, longer ones.",
-        )
-        vad_pad_ms = gr.Number(
-            label="Speech padding (ms)", value=DEFAULT_VAD_PAD_MS,
-            minimum=0, maximum=500, precision=0,
-            info="Audio kept around each speech segment to avoid clipping.",
-        )
-
-    with gr.Row():
-        run_btn = gr.Button("Transcribe", variant="primary", elem_id="run-btn")
-        cancel_btn = gr.Button("Cancel", variant="stop")
-
-    output_text = gr.Textbox(label="Transcript", lines=18, interactive=False)
-    download_file = gr.File(label="Download transcript")
+        with gr.Column(scale=3, min_width=340, elem_id="sheet"):
+            output_text = gr.Textbox(
+                label="Transcript", lines=18, interactive=False,
+                elem_id="transcript", buttons=["copy"],
+                placeholder="Add a recording and press Transcribe. The text appears "
+                            "here as it is recognised.\n\nThe first time you use a "
+                            "speech model it has to be downloaded, which can take "
+                            "several minutes. After that it works without internet.",
+            )
+            download_file = gr.DownloadButton(
+                "Download transcript", interactive=False, elem_id="save",
+            )
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,
               vad_silence_ms, vad_pad_ms, names]
 
+    enable_diarization.change(
+        lambda on: gr.update(visible=on), enable_diarization, num_speakers,
+        queue=False, api_visibility="private",
+    )
+    run_btn.click(lambda: gr.update(interactive=False), None, download_file,
+                  queue=False, api_visibility="private")
     run_event = run_btn.click(
         fn=run_transcription,
         inputs=inputs,
         outputs=[output_text, download_file],
         concurrency_limit=Config.MAX_CONCURRENT,
     )
+    run_event.then(lambda path: gr.update(interactive=bool(path)),
+                   download_file, download_file,
+                   queue=False, api_visibility="private")
     cancel_btn.click(fn=None, cancels=[run_event])
-
-    gr.Markdown(
-        "---\nFirst use of each model downloads its weights (~500 MB for `small`). "
-        "Every run after is fully offline. Partial results stream live while "
-        "transcribing."
-    )
 
 
 def main():
@@ -887,7 +947,8 @@ def main():
         share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
         # Port: GRADIO_SERVER_PORT if set, else the first free one from 7860 up,
         # so opening the app twice works.
-        theme=theme, css=css, favicon_path=ASSETS / "icon.ico",
+        theme=make_theme(), css=load_css(), footer_links=[],
+        favicon_path=ASSETS / "icon.ico",
         inbrowser=getattr(sys, "frozen", False) and
                   os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +
