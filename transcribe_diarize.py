@@ -224,7 +224,7 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str,
             temperature=preset["temperature"],
             vad_filter=True,
             vad_parameters=dict(min_silence_duration_ms=300, speech_pad_ms=200),
-            word_timestamps=False,
+            word_timestamps=True,  # segment times follow the words, not pauses
             condition_on_previous_text=False,
         )
         print(f"   Language: {info.language} ({info.language_probability:.0%})",

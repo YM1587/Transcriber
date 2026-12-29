@@ -237,3 +237,8 @@ def test_weak_separation_counts_as_one_speaker(wav, monkeypatch):
         monkeypatch.setattr(sklearn.metrics, "silhouette_score",
                             lambda X, labels, score=score: score)
         assert len(speakers_in(app.diarize_mfcc(wav, SEGMENTS, None))) == expected
+
+
+def test_segment_times_follow_words(wav, model):
+    run(wav)
+    assert model[0]["word_timestamps"] is True

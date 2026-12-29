@@ -657,7 +657,7 @@ def _transcribe_stream(
                 min_silence_duration_ms=int(vad_silence_ms),
                 speech_pad_ms=int(vad_pad_ms),
             ),
-            word_timestamps=False,
+            word_timestamps=True,  # segment times follow the words, not pauses
             condition_on_previous_text=False,
         )
         log_event("language_detected", language=info.language,
