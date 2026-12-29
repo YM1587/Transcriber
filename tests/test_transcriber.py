@@ -189,3 +189,10 @@ def test_only_stale_session_folders_are_removed(tmp_path, monkeypatch):
     created = Path(app.make_session_dir())
     assert created.is_dir() and recent.is_dir() and other.is_dir()
     assert not old.exists()
+
+
+def test_short_segment_gets_nearest_speaker():
+    turns = [(0, 2, "SPEAKER_00"), (5, 7, "SPEAKER_01")]
+    assert app.assign_speaker(4.7, 4.9, turns) == "SPEAKER_01"
+    assert app.assign_speaker(2.1, 2.3, turns) == "SPEAKER_00"
+    assert app.assign_speaker(1, 6.5, turns) == "SPEAKER_01"

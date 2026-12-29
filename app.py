@@ -535,13 +535,17 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
 
 
 def assign_speaker(seg_start: float, seg_end: float, diar_segs) -> str:
-    """Speaker with the most temporal overlap in [seg_start, seg_end]."""
+    """Speaker with the most overlap with the segment, else the nearest one."""
+    if not diar_segs:
+        return "SPEAKER_00"
     overlap: dict = {}
     for d_start, d_end, spk in diar_segs:
         o = min(seg_end, d_end) - max(seg_start, d_start)
         if o > 0:
             overlap[spk] = overlap.get(spk, 0.0) + o
-    return max(overlap, key=overlap.get) if overlap else "SPEAKER_00"
+    if overlap:
+        return max(overlap, key=overlap.get)
+    return min(diar_segs, key=lambda d: max(d[0] - seg_end, seg_start - d[1]))[2]
 
 
 # ─── Core transcription (streaming generator) ───────────────────────────────
