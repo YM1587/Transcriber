@@ -38,7 +38,7 @@ pip install '.[cli]'
 python transcribe_diarize.py interview.m4a --hf-token YOUR_TOKEN --mode fast
 ```
 
-The CLI still requires a system `ffmpeg` and `ffprobe`; the bundled FFmpeg applies to the desktop web app.
+The CLI uses the FFmpeg installed with the Python packages, so no separate installation is needed.
 
 ## Build desktop archives
 

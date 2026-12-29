@@ -10,7 +10,7 @@ Optimizations vs. original:
     so partial results are visible immediately and a crash never loses everything
   - Structured timing log (ffmpeg / diarization / transcription / total, real-time factor)
   - Graceful diarization failure -> falls back to plain transcript instead of aborting
-  - ffmpeg timeout + quiet stderr; ffprobe duration guard
+  - ffmpeg timeout + quiet stderr; duration guard
   - Resilient pyannote pipeline: moved to CPU explicitly, num_speakers optional
 
 One-time setup:
@@ -69,7 +69,7 @@ MAX_AUDIO_MINUTES = 180
 
 def check_deps() -> None:
     missing = []
-    for mod in ("faster_whisper", "pyannote.audio", "soundfile"):
+    for mod in ("faster_whisper", "pyannote.audio", "soundfile", "imageio_ffmpeg"):
         try:
             __import__(mod)
         except ImportError:
@@ -84,7 +84,8 @@ def check_deps() -> None:
 def extract_audio_wav(input_path: Path, tmp_dir: str) -> Path:
     """ffmpeg -> 16kHz mono s16 WAV. Shared by Whisper + pyannote."""
     out_path = Path(tmp_dir) / "audio_16k.wav"
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+    import imageio_ffmpeg
+    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
            "-i", str(input_path), "-ac", "1", "-ar", "16000",
            "-sample_fmt", "s16", str(out_path)]
     t0 = time.time()
@@ -99,14 +100,11 @@ def extract_audio_wav(input_path: Path, tmp_dir: str) -> Path:
 
 
 def probe_duration(path: Path) -> float:
+    """Read the duration of the decoded WAV without requiring ffprobe."""
+    import soundfile as sf
     try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-            capture_output=True, text=True, timeout=30,
-        )
-        return float(out.stdout.strip() or 0.0)
-    except (subprocess.SubprocessError, ValueError):
+        return float(sf.info(str(path)).duration)
+    except (OSError, RuntimeError, ValueError):
         return 0.0
 
 

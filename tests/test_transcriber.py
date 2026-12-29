@@ -204,3 +204,9 @@ def test_cli_help_works_without_pyannote(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_info:
         cli.main()
     assert exit_info.value.code == 0 and "--hf-token" in capsys.readouterr().out
+
+
+def test_cli_decodes_without_system_ffmpeg(wav, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    out = cli.extract_audio_wav(Path(wav), str(tmp_path))
+    assert cli.probe_duration(out) == pytest.approx(12, abs=0.1)
