@@ -1,51 +1,81 @@
-/* Ballpoint ink and highlighter on cool paper. Yellow marks captured speech only. */
+/* A quiet morning: soft sky, a small singing bird, sound bars growing like reeds. */
 :root {
-  --page: #e8ecf4; --sheet: #ffffff; --ink: #1b2347; --soft: #56607f;
-  --line: #c9d0e0; --field: #f5f7fb; --pen: #1f2f86; --pen-deep: #16226a;
-  --marker: #ffdd3c; --on-pen: #ffffff; --stop: #a3262a;
+  --sky-top: #dcecfb; --sky-low: #fff4ec; --hill-far: #cfdcf6; --hill-near: #bfe0d3; --reed: #a9baf0;
+  --sheet: #ffffff; --ink: #2f3a63; --soft: #5f6a8f; --line: #dbe2f3; --field: #f6f8fe;
+  --pen: #5164b8; --pen-deep: #43549f; --on-pen: #ffffff; --stop: #b0454c;
 }
 .dark {
-  --page: #141a33; --sheet: #1d2545; --ink: #eef1fb; --soft: #aab4d6;
-  --line: #3a4570; --field: #171e3a; --pen: #aebcff; --pen-deep: #c7d1ff;
-  --marker: #ffdd3c; --on-pen: #141a33; --stop: #ff9d9d;
+  --sky-top: #1d2444; --sky-low: #2e3560; --hill-far: #2a3360; --hill-near: #24485a; --reed: #46548f;
+  --sheet: #262e54; --ink: #edf0fc; --soft: #b3bce0; --line: #3c4676; --field: #1f2647;
+  --pen: #a9b8f5; --pen-deep: #c3cefa; --on-pen: #1d2444; --stop: #ffb0ae;
 }
 
-.gradio-container { max-width: none !important; }
-.gradio-container > main { max-width: 1240px !important; margin: 0 auto !important; padding: 28px 24px 40px !important; }
+/* Background scene: fixed behind the page, never in the way of a click */
+.gradio-container { max-width: none !important; background: transparent !important; }
+#scene { position: fixed !important; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; padding: 0 !important; margin: 0 !important; border: 0 !important; }
+#scene > *, #scene .prose { position: static; }
+.sky { position: absolute; inset: 0; background: linear-gradient(var(--sky-top), var(--sky-low) 75%); }
+.hill { position: absolute; left: 0; bottom: 0; width: 200vw; max-width: none; height: 26vh; animation: drift 90s linear infinite; }
+.hill.far { height: 34vh; animation-duration: 140s; }
+.hill.far path { fill: var(--hill-far); }
+.hill.near path { fill: var(--hill-near); }
+.reeds { position: absolute; left: 0; right: 0; bottom: 13vh; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 1vw; }
+.reeds i { width: 7px; border-radius: 7px; background: var(--reed); transform-origin: bottom; animation: hum 6s ease-in-out infinite; }
+@keyframes drift { to { transform: translateX(-50%); } }
+@keyframes hum { 50% { transform: scaleY(.55); } }
+
+/* The class is doubled to outrank Gradio's own page width */
+.gradio-container.gradio-container main { position: relative; z-index: 1; box-sizing: border-box; width: 100% !important; max-width: 720px !important; margin: 0 auto !important; padding: 28px 20px 60px !important; }
 
 /* Header */
-#masthead { padding: 0 !important; margin-bottom: 8px; }
-#masthead .row { display: flex; align-items: center; gap: 16px; }
-#masthead svg { width: 52px; height: 52px; flex: none; }
-#masthead h1 { font-size: 1.75rem; font-weight: 750; line-height: 1.1; letter-spacing: -.015em; margin: 0; color: var(--ink); }
-#masthead p { margin: 4px 0 0; color: var(--soft); font-size: 1rem; }
+#masthead { padding: 0 !important; overflow: visible !important; }
+#masthead .row { display: flex; align-items: flex-end; gap: 14px; padding-right: 52px; }
+#masthead h1 { font-size: 1.75rem; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink); }
+#masthead p { margin: 4px 0 6px; color: var(--soft); font-size: 1rem; }
+.bird { width: 92px; height: 74px; flex: none; margin-bottom: -4px; }
+.bird .song path { opacity: .15; animation: sing 3.6s ease-in-out infinite; }
+.bird .song path:nth-child(2) { animation-delay: .3s; }
+.bird .song path:nth-child(3) { animation-delay: .6s; }
+.bird .eye { transform-origin: 64px 42px; animation: blink 5s infinite; }
+@keyframes sing { 0%, 70%, 100% { opacity: .15; } 30% { opacity: 1; } }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.1); } }
+#look { position: absolute; top: 20px; right: 20px; width: 40px; min-width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 1.1rem; }
 
-/* The two halves: settings, and the sheet the transcript is written on */
-#desk { gap: 24px; align-items: stretch; }
-#controls, #sheet { gap: 16px; }
-#recording { min-height: 132px; border: 2px dashed var(--line) !important; border-radius: 12px !important; }
+/* The one card everything sits on */
+#card, #result { background: var(--sheet); border: 1px solid var(--line); border-radius: 20px; padding: 22px; gap: 12px; }
+#card .block, #card .form, #result .block, #result .form, #card .styler { border-color: transparent; background: transparent !important; box-shadow: none; }
+.step, .step > div { padding: 0 !important; }
+.step:not(:first-child) { margin-top: 6px; }
+.step h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.0625rem; font-weight: 650; color: var(--ink); }
+.step h2 b { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--pen); color: var(--on-pen); font-size: .9rem; font-weight: 700; }
+#recording { border: 2px dashed var(--line) !important; border-radius: 14px !important; background: var(--field) !important; }
+#recording :is(tr, td, .file-preview) { background: transparent !important; }
+#recording a { color: var(--pen); padding-right: 28px; }
 #recording:hover, #recording:focus-within { border-color: var(--pen) !important; }
+#language { padding: 0 !important; }
+#go { font-size: 1.125rem; font-weight: 700; min-height: 54px; border-radius: 27px; }
+#stop, #save { min-height: 48px; border-radius: 24px; }
+#more { border: 1px solid var(--line) !important; border-radius: 14px !important; background: var(--field) !important; }
 
-#transcript { border: 1px solid var(--line) !important; border-radius: 4px !important; border-top: 6px solid var(--marker) !important; padding: 20px 24px !important; flex-grow: 1; }
+#transcript { border: 0 !important; background: transparent !important; padding: 0 !important; }
 #transcript textarea {
-  background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 4px 0 0 !important;
-  font-size: 1.125rem; line-height: 1.65; color: var(--ink); min-height: 460px; max-width: 72ch;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 6px 0 0 !important;
+  font-size: 1.0625rem; line-height: 1.65; color: var(--ink);
 }
-#transcript textarea::selection { background: var(--marker); color: #1b2347; }
-
-#go { font-size: 1.125rem; font-weight: 700; min-height: 52px; }
-#stop { min-height: 52px; }
-#save { min-height: 48px; }
-#save:disabled, #save.disabled { opacity: .5; }
 
 .gradio-container :is(button, input, textarea, a, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--pen) !important; outline-offset: 2px;
 }
-@media (max-width: 800px) {
-  .gradio-container > main { padding: 16px 12px 28px !important; }
-  #transcript { padding: 16px !important; }
-  #transcript textarea { min-height: 260px; }
+@media (max-width: 560px) {
+  .gradio-container.gradio-container main { padding: 18px 10px 40px !important; }
+  #card, #result { padding: 16px; border-radius: 16px; }
+  .bird { width: 60px; height: 48px; }
+  #masthead .row { gap: 8px; }
+  #masthead h1 { font-size: 1.375rem; }
+  #look { right: 10px; }
+  #masthead p { font-size: .9375rem; }
+  .reeds i:nth-child(even) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

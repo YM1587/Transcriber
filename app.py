@@ -831,13 +831,13 @@ def load_css() -> str:
                   "font-weight: 200 800; font-display: swap; "
                   f"src: url(data:font/woff2;base64,{data}) format('woff2'); "
                   f"unicode-range: {characters}; }}\n")
-    return faces + (ASSETS / "style.css").read_text(encoding="utf-8")
+    return faces + read_asset("style.css")
 
 
 def make_theme():
     """Point Gradio's own colours at the variables in style.css."""
     both = dict(
-        body_background_fill="var(--page)", body_text_color="var(--ink)",
+        body_background_fill="var(--sky-low)", body_text_color="var(--ink)",
         body_text_color_subdued="var(--soft)",
         background_fill_primary="var(--sheet)", background_fill_secondary="var(--field)",
         border_color_primary="var(--line)", border_color_accent="var(--pen)",
@@ -879,59 +879,76 @@ def make_theme():
     )
 
 
-ICON_SVG = (ASSETS / "icon.svg").read_text(encoding="utf-8")
+def read_asset(name: str) -> str:
+    return (ASSETS / name).read_text(encoding="utf-8")
+
+
+def step_title(number: int, text: str):
+    gr.HTML(f"<h2><b>{number}</b>{text}</h2>", elem_classes="step")
+
+
+# Gradio follows the computer's light or dark setting. This page is light unless
+# the person presses the moon, and it remembers their choice.
+LOAD_LOOK_JS = """() => {
+    const dark = localStorage.getItem("transcriber-look") === "dark";
+    for (const e of [document.documentElement, document.body]) e.classList.remove("dark");
+    document.body.classList.toggle("dark", dark);
+}"""
+SWITCH_LOOK_JS = """() => {
+    const dark = document.body.classList.toggle("dark");
+    localStorage.setItem("transcriber-look", dark ? "dark" : "light");
+}"""
 
 with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
-    gr.HTML(f"""<div class="row">{ICON_SVG}<div><h1>Free Transcriber</h1>
-        <p>Turn recordings into text. Your files never leave this computer.</p>
+    gr.HTML(read_asset("scene.html"), elem_id="scene")
+    gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Free Transcriber</h1>
+        <p>Turns recordings into text, privately on your computer.</p>
         </div></div>""", elem_id="masthead")
+    look_btn = gr.Button("\N{LAST QUARTER MOON}", elem_id="look", size="sm")
 
-    with gr.Row(elem_id="desk"):
-        with gr.Column(scale=2, min_width=340, elem_id="controls"):
-            audio_input = gr.File(
-                label="Recording (audio or video)", elem_id="recording", height=150,
-                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
-                            ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
-                            ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
-                            ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
+    with gr.Column(elem_id="card"):
+        step_title(1, "Add your recording")
+        audio_input = gr.File(
+            show_label=False, elem_id="recording", height=130,
+            file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
+                        ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
+                        ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
+                        ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
+        )
+        step_title(2, "Choose the language")
+        language = gr.Dropdown(
+            LANGUAGES, value="", label="Language spoken", show_label=False,
+            elem_id="language",
+        )
+        with gr.Accordion("More options: speakers, subtitles, names", open=False,
+                          elem_id="more"):
+            output_format = gr.Radio(
+                [("Plain text", "Plain text"),
+                 ("Text with times", "Timestamped text"),
+                 ("Subtitles (.srt)", "SRT subtitles")],
+                value="Plain text", label="Save as",
             )
-            with gr.Row():
-                run_btn = gr.Button("Transcribe", variant="primary", scale=3,
-                                    min_width=160, elem_id="go")
-                cancel_btn = gr.Button("Cancel", variant="stop", scale=1,
-                                       min_width=90, elem_id="stop")
-            with gr.Group():
-                language = gr.Dropdown(
-                    LANGUAGES, value="", label="Language spoken",
-                    info="Type to search the list",
-                )
-                model_size = gr.Dropdown(
-                    [(f"{label} ({size} download)", name)
-                     for name, (label, size) in MODELS.items()],
-                    value=DEFAULT_MODEL, label="Speech model",
-                    info="Downloaded once, the first time you use it",
-                )
-                output_format = gr.Radio(
-                    [("Plain text", "Plain text"),
-                     ("Text with times", "Timestamped text"),
-                     ("Subtitles (.srt)", "SRT subtitles")],
-                    value="Plain text", label="Save as",
-                )
-                names = gr.Textbox(
-                    label="Names and special terms",
-                    placeholder="e.g. Mbeumo, De Ligt, Lammens",
-                    info="Optional. Helps with spelling; separate with commas",
-                    max_lines=2,
-                )
-                enable_diarization = gr.Checkbox(
-                    label="Label who is speaking", value=False
-                )
-                num_speakers = gr.Number(
-                    label="How many people speak?", visible=False,
-                    info="More reliable if you enter it. 0 works it out for you",
-                    value=0, minimum=0, maximum=20, precision=0,
-                )
-            with gr.Accordion("More settings", open=False):
+            enable_diarization = gr.Checkbox(
+                label="Label who is speaking", value=False
+            )
+            num_speakers = gr.Number(
+                label="How many people speak?", visible=False,
+                info="More reliable if you enter it. 0 works it out for you",
+                value=0, minimum=0, maximum=20, precision=0,
+            )
+            names = gr.Textbox(
+                label="Names and special terms",
+                placeholder="e.g. Wanjiku, Nakuru, M-Pesa",
+                info="Helps with spelling. Separate them with commas",
+                max_lines=2,
+            )
+            model_size = gr.Dropdown(
+                [(f"{label} ({size} download)", name)
+                 for name, (label, size) in MODELS.items()],
+                value=DEFAULT_MODEL, label="Speech model",
+                info="Downloaded once, the first time you use it",
+            )
+            with gr.Accordion("Fine tuning", open=False):
                 speed_choice = gr.Dropdown(
                     list(SPEED_PRESETS.keys()),
                     value=list(SPEED_PRESETS.keys())[1],
@@ -949,40 +966,45 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
                     minimum=0, maximum=500, precision=0,
                     info="Raise it if the start or end of words is cut off",
                 )
+        step_title(3, "Get your text")
+        run_btn = gr.Button("Transcribe", variant="primary", elem_id="go")
+        cancel_btn = gr.Button("Cancel", variant="stop", visible=False,
+                               elem_id="stop")
 
-        with gr.Column(scale=3, min_width=340, elem_id="sheet"):
-            output_text = gr.Textbox(
-                label="Transcript", lines=18, interactive=False,
-                elem_id="transcript", buttons=["copy"],
-                placeholder="Add a recording and press Transcribe. The text appears "
-                            "here as it is recognised.\n\nThe first time you use a "
-                            "speech model it has to be downloaded, which can take "
-                            "several minutes. After that it works without internet.",
-            )
-            download_file = gr.DownloadButton(
-                "Download transcript", interactive=False, elem_id="save",
-            )
+    with gr.Column(elem_id="result"):
+        output_text = gr.Textbox(
+            label="Your transcript", lines=8, max_lines=24, interactive=False,
+            elem_id="transcript", buttons=["copy"],
+            placeholder="The text appears here while the recording is being read.",
+        )
+        download_file = gr.DownloadButton(
+            "Download transcript", interactive=False, elem_id="save",
+        )
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,
               vad_silence_ms, vad_pad_ms, names]
+    quick = dict(queue=False, api_visibility="private")
 
+    demo.load(fn=None, js=LOAD_LOOK_JS)
+    look_btn.click(fn=None, js=SWITCH_LOOK_JS)
     enable_diarization.change(
-        lambda on: gr.update(visible=on), enable_diarization, num_speakers,
-        queue=False, api_visibility="private",
-    )
-    run_btn.click(lambda: gr.update(interactive=False), None, download_file,
-                  queue=False, api_visibility="private")
+        lambda on: gr.update(visible=on), enable_diarization, num_speakers, **quick)
+
+    # Cancel is only shown while there is something to cancel.
+    run_btn.click(lambda: (gr.update(interactive=False), gr.update(visible=True)),
+                  None, [download_file, cancel_btn], **quick)
     run_event = run_btn.click(
         fn=run_transcription,
         inputs=inputs,
         outputs=[output_text, download_file],
         concurrency_limit=Config.MAX_CONCURRENT,
     )
-    run_event.then(lambda path: gr.update(interactive=bool(path)),
-                   download_file, download_file,
-                   queue=False, api_visibility="private")
-    cancel_btn.click(fn=None, cancels=[run_event])
+    run_event.then(
+        lambda path: (gr.update(interactive=bool(path)), gr.update(visible=False)),
+        download_file, [download_file, cancel_btn], **quick)
+    cancel_btn.click(lambda: gr.update(visible=False), None, cancel_btn,
+                     cancels=[run_event], **quick)
 
 
 def main():
