@@ -13,7 +13,9 @@ Get the archive for your computer from [GitHub Releases](https://github.com/YM15
 | Mac with Intel chip | `FreeTranscriber-macOS-Intel.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
 | Mac with Apple Silicon | `FreeTranscriber-macOS-Apple-Silicon.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
 
-The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default `small` model requires a download of roughly 500 MB and enough free disk space for its cache. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x FreeTranscriber/FreeTranscriber`.
+The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If port 7860 is already in use, the app picks the next free port and shows the address in its window. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default `small` model requires a download of roughly 500 MB and enough free disk space for its cache. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x FreeTranscriber/FreeTranscriber`.
+
+Uploaded recordings and finished transcripts are kept in a temporary folder and deleted when the app closes, so download any transcript you want to keep. If the app is forced to close, a later start deletes the leftovers once they are a week old.
 
 ## Developers
 
@@ -29,14 +31,14 @@ transcriber-web
 
 The web UI listens on `127.0.0.1:7860` by default. Set `GRADIO_SERVER_NAME=0.0.0.0` only when running in a trusted container or server environment. `TRANSCRIBER_DEVICE=cuda` opts into NVIDIA GPU execution when the required CUDA runtime is installed; CPU `int8` is the default.
 
-Optional CLI speaker diarization uses pyannote and a Hugging Face token:
+Optional CLI speaker diarization uses pyannote and a Hugging Face token. Accept the terms of [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) with the same account first:
 
 ```bash
 pip install '.[cli]'
 python transcribe_diarize.py interview.m4a --hf-token YOUR_TOKEN --mode fast
 ```
 
-The CLI still requires a system `ffmpeg` and `ffprobe`; the bundled FFmpeg applies to the desktop web app.
+The CLI uses the FFmpeg installed with the Python packages, so no separate installation is needed.
 
 ## Build desktop archives
 

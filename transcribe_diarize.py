@@ -10,14 +10,13 @@ Optimizations vs. original:
     so partial results are visible immediately and a crash never loses everything
   - Structured timing log (ffmpeg / diarization / transcription / total, real-time factor)
   - Graceful diarization failure -> falls back to plain transcript instead of aborting
-  - ffmpeg timeout + quiet stderr; ffprobe duration guard
+  - ffmpeg timeout + quiet stderr; duration guard
   - Resilient pyannote pipeline: moved to CPU explicitly, num_speakers optional
 
 One-time setup:
   1. Create a free account at https://huggingface.co
   2. Accept the pyannote model terms at:
-       https://huggingface.co/pyannote/speaker-diarization-3.1
-       https://huggingface.co/pyannote/segmentation-3.0
+       https://huggingface.co/pyannote/speaker-diarization-community-1
   3. Create a token at https://huggingface.co/settings/tokens (read access is enough)
   4. Pass it with --hf-token YOUR_TOKEN  (or set env var HF_TOKEN)
 
@@ -41,6 +40,9 @@ import time
 from pathlib import Path
 
 import numpy as np  # noqa: F401  (kept for parity / future embedding work)
+
+# pyannote sends usage metrics unless told otherwise; it reads this at import.
+os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "0")
 
 # ─── Config / logging ───────────────────────────────────────────────────────
 
@@ -67,7 +69,7 @@ MAX_AUDIO_MINUTES = 180
 
 def check_deps() -> None:
     missing = []
-    for mod in ("faster_whisper", "pyannote.audio", "soundfile"):
+    for mod in ("faster_whisper", "pyannote.audio", "soundfile", "imageio_ffmpeg"):
         try:
             __import__(mod)
         except ImportError:
@@ -82,7 +84,8 @@ def check_deps() -> None:
 def extract_audio_wav(input_path: Path, tmp_dir: str) -> Path:
     """ffmpeg -> 16kHz mono s16 WAV. Shared by Whisper + pyannote."""
     out_path = Path(tmp_dir) / "audio_16k.wav"
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+    import imageio_ffmpeg
+    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
            "-i", str(input_path), "-ac", "1", "-ar", "16000",
            "-sample_fmt", "s16", str(out_path)]
     t0 = time.time()
@@ -97,14 +100,11 @@ def extract_audio_wav(input_path: Path, tmp_dir: str) -> Path:
 
 
 def probe_duration(path: Path) -> float:
+    """Read the duration of the decoded WAV without requiring ffprobe."""
+    import soundfile as sf
     try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-            capture_output=True, text=True, timeout=30,
-        )
-        return float(out.stdout.strip() or 0.0)
-    except (subprocess.SubprocessError, ValueError):
+        return float(sf.info(str(path)).duration)
+    except (OSError, RuntimeError, ValueError):
         return 0.0
 
 
@@ -131,23 +131,34 @@ def get_whisper(model_size: str):
 
 # ─── Diarization ────────────────────────────────────────────────────────────
 
+DIARIZATION_MODEL = "pyannote/speaker-diarization-community-1"
+
+
 def diarize(wav_path: Path, hf_token: str, num_speakers=None):
-    """Run pyannote speaker diarization; return list of (start, end, speaker)."""
+    """Run pyannote (4.x) diarization; return list of (start, end, speaker)."""
     from pyannote.audio import Pipeline
+    import soundfile as sf
     import torch
 
     t0 = time.time()
     log_event("diarize_start")
-    pipeline = Pipeline.from_pretrained(
-        "pyannote/speaker-diarization-3.1", token=hf_token
-    )
+    pipeline = Pipeline.from_pretrained(DIARIZATION_MODEL, token=hf_token)
+    if pipeline is None:
+        raise RuntimeError(
+            f"could not download {DIARIZATION_MODEL}; check your token and accept "
+            f"the model terms at https://huggingface.co/{DIARIZATION_MODEL}")
     pipeline.to(torch.device("cpu"))
 
     kwargs = {}
     if num_speakers:
         kwargs["num_speakers"] = num_speakers
 
-    diarization = pipeline(str(wav_path), **kwargs)
+    # Pass samples rather than a path: path input needs torchcodec plus shared
+    # FFmpeg libraries, and the audio is already decoded.
+    samples, sample_rate = sf.read(str(wav_path), dtype="float32", always_2d=True)
+    audio = {"waveform": torch.from_numpy(samples.T.copy()),
+             "sample_rate": sample_rate}
+    diarization = pipeline(audio, **kwargs).speaker_diarization
     segments = [(turn.start, turn.end, speaker)
                 for turn, _, speaker in diarization.itertracks(yield_label=True)]
     log_event("diarize_done", speakers=len({s[2] for s in segments}),
@@ -168,7 +179,8 @@ def assign_speaker(seg_start, seg_end, diarization_segments):
 
 # ─── Core ───────────────────────────────────────────────────────────────────
 
-def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
+def transcribe_with_speakers(input_path: Path, args, hf_token: str,
+                             out_file: Path) -> None:
     """Transcribe + diarize, streaming lines to stdout and to the out file.
 
     Streams so partial results are visible immediately and a mid-run crash
@@ -212,41 +224,39 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
             temperature=preset["temperature"],
             vad_filter=True,
             vad_parameters=dict(min_silence_duration_ms=300, speech_pad_ms=200),
-            word_timestamps=False,
+            word_timestamps=True,  # segment times follow the words, not pauses
             condition_on_previous_text=False,
         )
         print(f"   Language: {info.language} ({info.language_probability:.0%})",
               file=sys.stderr)
 
-        # Build output incrementally — write to stdout AND a buffer for the file.
-        lines: list[str] = []
+        # Send each piece of text to stdout and the file as soon as it arrives.
         current_speaker = None
-        current_lines: list[str] = []
         first_seg_t = None
+        with out_file.open("w", encoding="utf-8") as out:
 
-        def flush_speaker():
-            if current_lines and current_speaker is not None:
-                block = f"\n{current_speaker}:\n" + " ".join(current_lines)
-                lines.append(block)
-                # Stream to stdout so the user sees progress.
-                print(block, flush=True)
+            def emit(piece: str) -> None:
+                print(piece, end="", flush=True)
+                out.write(piece)
+                out.flush()
 
-        for seg in segments:
-            if first_seg_t is None:
-                first_seg_t = time.time() - t_trans
-                log_event("first_segment", seconds=round(first_seg_t, 2))
-            text = seg.text.strip()
-            if not text:
-                continue
-            speaker = (assign_speaker(seg.start, seg.end, diar_segments)
-                       if diar_segments and not diar_failed else "SPEAKER_00")
-            if speaker != current_speaker:
-                flush_speaker()
-                current_speaker = speaker
-                current_lines = [text]
-            else:
-                current_lines.append(text)
-        flush_speaker()
+            for seg in segments:
+                if first_seg_t is None:
+                    first_seg_t = time.time() - t_trans
+                    log_event("first_segment", seconds=round(first_seg_t, 2))
+                text = seg.text.strip()
+                if not text:
+                    continue
+                speaker = (assign_speaker(seg.start, seg.end, diar_segments)
+                           if diar_segments and not diar_failed else "SPEAKER_00")
+                if speaker == current_speaker:
+                    emit(f" {text}")
+                else:
+                    gap = "\n\n" if current_speaker is not None else ""
+                    emit(f"{gap}{speaker}:\n{text}")
+                    current_speaker = speaker
+            if current_speaker is not None:
+                emit("\n")
 
         trans_seconds = time.time() - t_trans
         elapsed = time.time() - start
@@ -259,14 +269,11 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
                   diarization_failed=diar_failed)
         print(f"   Done in {elapsed:.1f}s  "
               f"(speed={info.duration/elapsed:.1f}x real-time)", file=sys.stderr)
-        return "\n".join(lines).strip()
 
 
 def main() -> None:
     logging.basicConfig(level=os.environ.get("TRANSCRIBER_LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(message)s")
-    check_deps()
-
     parser = argparse.ArgumentParser(description="Transcribe with speaker labels.")
     parser.add_argument("input", help="Audio or video file")
     parser.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"),
@@ -280,12 +287,13 @@ def main() -> None:
                         help="Number of speakers if you know it (helps accuracy)")
     parser.add_argument("--outdir", default=None)
     args = parser.parse_args()
+    check_deps()
 
     if not args.hf_token:
         sys.exit(
             "A HuggingFace token is required for speaker diarization.\n"
             "1. Create a free account at https://huggingface.co\n"
-            "2. Accept terms at https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+            "2. Accept terms at https://huggingface.co/pyannote/speaker-diarization-community-1\n"
             "3. Get a token at https://huggingface.co/settings/tokens\n"
             "4. Run: python transcribe_diarize.py audio.m4a --hf-token hf_YOUR_TOKEN"
         )
@@ -294,12 +302,10 @@ def main() -> None:
     if not input_path.exists():
         sys.exit(f"File not found: {input_path}")
 
-    result = transcribe_with_speakers(input_path, args, args.hf_token)
-
     outdir = Path(args.outdir) if args.outdir else input_path.parent
     outdir.mkdir(parents=True, exist_ok=True)
     out_file = outdir / f"{input_path.stem}_speakers.txt"
-    out_file.write_text(result, encoding="utf-8")
+    transcribe_with_speakers(input_path, args, args.hf_token, out_file)
     print(f"   Saved -> {out_file}", file=sys.stderr)
     print("\nAll done.", file=sys.stderr)
     log_event("request_done", total_seconds=round(time.time() - start_global, 2))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "free-transcriber"
-version = "1.0.2"
+version = "1.0.3"
 authors = [
   { name="Eugine" },
 ]
@@ -35,8 +35,11 @@ dependencies = [
 
 [project.optional-dependencies]
 cli = [
-    "pyannote.audio",
+    "pyannote.audio>=4,<5",
     "torch"
+]
+test = [
+    "pytest"
 ]
 build = [
     "pyinstaller>=6.0.0"

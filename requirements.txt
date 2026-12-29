@@ -14,4 +14,4 @@ scikit-learn>=1.3.0      # agglomerative clustering for diarization
 gradio>=6.19.0,<7
 imageio-ffmpeg==0.8.2  # bundled ffmpeg binary for desktop builds
 # Optional CLI diarization with pyannote (requires HF token):
-#   pip install pyannote.audio torch
+#   pip install 'pyannote.audio>=4,<5' torch

@@ -19,10 +19,13 @@ Speaker diarization uses librosa MFCCs + sklearn clustering — fully offline.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import logging
 import os
+import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -30,6 +33,37 @@ import time
 import subprocess
 from collections import OrderedDict
 from typing import List, Optional, Tuple
+
+# Gradio reports usage analytics unless told otherwise; it reads this at import.
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+
+SESSION_PREFIX = "free-transcriber-"
+STALE_SESSION_S = 7 * 24 * 3600
+
+
+def make_session_dir() -> str:
+    """Create a private folder for this run's files, removed when the app exits.
+
+    A crash or forced close skips that cleanup, so folders untouched for a week
+    are removed here. The age limit protects other copies that are running.
+    """
+    root = tempfile.gettempdir()
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        try:
+            if (name.startswith(SESSION_PREFIX)
+                    and time.time() - os.path.getmtime(path) > STALE_SESSION_S):
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+    path = tempfile.mkdtemp(prefix=SESSION_PREFIX)
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
+SESSION_DIR = make_session_dir()
+# Gradio keeps uploads and downloads here; it reads this at import.
+os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 
 import numpy as np
 import gradio as gr
@@ -60,6 +94,118 @@ SPEED_PRESETS = {
     "fast     (recommended, ~2x quicker)": dict(beam_size=2, best_of=1),
     "turbo    (quickest, minor accuracy drop)": dict(beam_size=1, best_of=1),
 }
+
+# Language names offered in the UI -> codes accepted by Whisper.
+LANGUAGES = [
+    ("Auto-detect", ""),
+    ("Afrikaans", "af"),
+    ("Albanian", "sq"),
+    ("Amharic", "am"),
+    ("Arabic", "ar"),
+    ("Armenian", "hy"),
+    ("Assamese", "as"),
+    ("Azerbaijani", "az"),
+    ("Bashkir", "ba"),
+    ("Basque", "eu"),
+    ("Belarusian", "be"),
+    ("Bengali", "bn"),
+    ("Bosnian", "bs"),
+    ("Breton", "br"),
+    ("Bulgarian", "bg"),
+    ("Burmese", "my"),
+    ("Cantonese (large-v3 only)", "yue"),
+    ("Catalan", "ca"),
+    ("Chinese", "zh"),
+    ("Croatian", "hr"),
+    ("Czech", "cs"),
+    ("Danish", "da"),
+    ("Dutch", "nl"),
+    ("English", "en"),
+    ("Estonian", "et"),
+    ("Faroese", "fo"),
+    ("Finnish", "fi"),
+    ("French", "fr"),
+    ("Galician", "gl"),
+    ("Georgian", "ka"),
+    ("German", "de"),
+    ("Greek", "el"),
+    ("Gujarati", "gu"),
+    ("Haitian Creole", "ht"),
+    ("Hausa", "ha"),
+    ("Hawaiian", "haw"),
+    ("Hebrew", "he"),
+    ("Hindi", "hi"),
+    ("Hungarian", "hu"),
+    ("Icelandic", "is"),
+    ("Indonesian", "id"),
+    ("Italian", "it"),
+    ("Japanese", "ja"),
+    ("Javanese", "jw"),
+    ("Kannada", "kn"),
+    ("Kazakh", "kk"),
+    ("Khmer", "km"),
+    ("Korean", "ko"),
+    ("Lao", "lo"),
+    ("Latin", "la"),
+    ("Latvian", "lv"),
+    ("Lingala", "ln"),
+    ("Lithuanian", "lt"),
+    ("Luxembourgish", "lb"),
+    ("Macedonian", "mk"),
+    ("Malagasy", "mg"),
+    ("Malay", "ms"),
+    ("Malayalam", "ml"),
+    ("Maltese", "mt"),
+    ("Maori", "mi"),
+    ("Marathi", "mr"),
+    ("Mongolian", "mn"),
+    ("Nepali", "ne"),
+    ("Norwegian", "no"),
+    ("Norwegian Nynorsk", "nn"),
+    ("Occitan", "oc"),
+    ("Pashto", "ps"),
+    ("Persian", "fa"),
+    ("Polish", "pl"),
+    ("Portuguese", "pt"),
+    ("Punjabi", "pa"),
+    ("Romanian", "ro"),
+    ("Russian", "ru"),
+    ("Sanskrit", "sa"),
+    ("Serbian", "sr"),
+    ("Shona", "sn"),
+    ("Sindhi", "sd"),
+    ("Sinhala", "si"),
+    ("Slovak", "sk"),
+    ("Slovenian", "sl"),
+    ("Somali", "so"),
+    ("Spanish", "es"),
+    ("Sundanese", "su"),
+    ("Swahili", "sw"),
+    ("Swedish", "sv"),
+    ("Tagalog", "tl"),
+    ("Tajik", "tg"),
+    ("Tamil", "ta"),
+    ("Tatar", "tt"),
+    ("Telugu", "te"),
+    ("Thai", "th"),
+    ("Tibetan", "bo"),
+    ("Turkish", "tr"),
+    ("Turkmen", "tk"),
+    ("Ukrainian", "uk"),
+    ("Urdu", "ur"),
+    ("Uzbek", "uz"),
+    ("Vietnamese", "vi"),
+    ("Welsh", "cy"),
+    ("Yiddish", "yi"),
+    ("Yoruba", "yo"),
+]
+
+# Lowest silhouette score at which auto-detect reports more than one speaker.
+# Single voices typically score 0.1-0.3, and two distinct voices 0.25 and up.
+MIN_SPEAKER_SEPARATION = 0.25
+
+DEFAULT_VAD_SILENCE_MS = 300
+DEFAULT_VAD_PAD_MS = 200
 
 # ─── Logging / observability ────────────────────────────────────────────────
 
@@ -111,7 +257,9 @@ class ModelCache:
             log_event("model_load_start", size=size)
             device = os.environ.get("TRANSCRIBER_DEVICE", "cpu")
             compute_type = "int8" if device == "cpu" else "auto"
-            model = WhisperModel(size, device=device, compute_type=compute_type)
+            # Without a worker per allowed job, one model serializes its callers.
+            model = WhisperModel(size, device=device, compute_type=compute_type,
+                                 num_workers=Config.MAX_CONCURRENT)
             log_event("model_load_end", size=size, seconds=round(time.time() - t0, 2))
             with self._lock:
                 self._models[size] = model
@@ -239,21 +387,34 @@ def render_plain(segs) -> str:
     return " ".join(s.text.strip() for s in segs if s.text.strip())
 
 
-def render_timestamped(segs) -> str:
-    return "\n".join(f"[{s.start:.1f}s] {s.text.strip()}"
-                     for s in segs if s.text.strip())
+def _speaker_prefix(seg, diar_segs) -> str:
+    return f"{assign_speaker(seg.start, seg.end, diar_segs)}: " if diar_segs else ""
 
 
-def render_srt(segs) -> str:
+def render_timestamped(segs, diar_segs=()) -> str:
+    return "\n".join(
+        f"[{s.start:.1f}s] {_speaker_prefix(s, diar_segs)}{s.text.strip()}"
+        for s in segs if s.text.strip())
+
+
+def render_srt(segs, diar_segs=()) -> str:
     lines: List[str] = []
-    for i, s in enumerate(segs, 1):
-        t = s.text.strip()
-        if not t:
-            continue
+    spoken = [s for s in segs if s.text.strip()]
+    for i, s in enumerate(spoken, 1):
         lines += [str(i),
                   f"{format_timestamp(s.start)} --> {format_timestamp(s.end)}",
-                  t, ""]
+                  _speaker_prefix(s, diar_segs) + s.text.strip(), ""]
     return "\n".join(lines)
+
+
+def write_transcript(text: str, ext: str) -> str:
+    """Write a transcript to its own file for this session and return the path."""
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix=f"transcript_{int(time.time())}_",
+                                suffix=f".{ext}", dir=SESSION_DIR)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
 
 
 def render_with_speakers(segs, diar_segs) -> str:
@@ -288,7 +449,7 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
       - Skips tiny segments (<0.3s)
       - Excludes MFCC 0 to reduce energy/loudness bias
       - Dynamically finds optimal cluster count via Silhouette Coefficient
-      - Gracefully falls back to 1 speaker if Silhouette Score is low (<0.15)
+      - Gracefully falls back to 1 speaker if Silhouette Score is low (<0.25)
     """
     import librosa
     from sklearn.cluster import AgglomerativeClustering
@@ -324,12 +485,15 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
 
     if not valid_segs:
         return []
-    if len(valid_segs) == 1:
-        return [(valid_segs[0].start, valid_segs[0].end, "SPEAKER_00")]
+    # 0 / None means auto-detect; 1 is a real answer, not a request to guess.
+    n = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
+    if n is not None and n > len(valid_segs):
+        raise ValueError(f"{n} speakers requested, but only {len(valid_segs)} "
+                         "usable speech segment(s) were found")
+    if n == 1 or len(valid_segs) == 1:
+        return [(seg.start, seg.end, "SPEAKER_00") for seg in valid_segs]
 
     X = StandardScaler().fit_transform(np.asarray(embeddings))
-
-    n = int(num_speakers) if num_speakers and int(num_speakers) > 1 else None
 
     if n is None:
         # Determine the number of speakers automatically using the Silhouette Coefficient
@@ -351,9 +515,9 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
                     best_score = score
                     best_k = k
             
-            # Real-world MFCC embeddings can be noisy, lowering silhouette scores.
-            # A very low threshold safely defaults to 1 speaker only when there's truly no separation.
-            if best_score < 0.04:
+            # Clustering always finds some split, even within one voice, so only
+            # believe a clear one.
+            if best_score < MIN_SPEAKER_SEPARATION:
                 n_clusters = 1
             else:
                 n_clusters = best_k
@@ -375,26 +539,31 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
 
 
 def assign_speaker(seg_start: float, seg_end: float, diar_segs) -> str:
-    """Speaker with the most temporal overlap in [seg_start, seg_end]."""
+    """Speaker with the most overlap with the segment, else the nearest one."""
+    if not diar_segs:
+        return "SPEAKER_00"
     overlap: dict = {}
     for d_start, d_end, spk in diar_segs:
         o = min(seg_end, d_end) - max(seg_start, d_start)
         if o > 0:
             overlap[spk] = overlap.get(spk, 0.0) + o
-    return max(overlap, key=overlap.get) if overlap else "SPEAKER_00"
+    if overlap:
+        return max(overlap, key=overlap.get)
+    return min(diar_segs, key=lambda d: max(d[0] - seg_end, seg_start - d[1]))[2]
 
 
 # ─── Core transcription (streaming generator) ───────────────────────────────
 
 def _build_cache_key(fhash, model_size, speed_label, lang, fmt,
-                     diar, n_spk, vad_sil, vad_pad):
-    return (fhash, model_size, speed_label, lang, fmt, diar, n_spk, vad_sil, vad_pad)
+                     diar, n_spk, vad_sil, vad_pad, names):
+    return (fhash, model_size, speed_label, lang, fmt, diar, n_spk, vad_sil,
+            vad_pad, names)
 
 
 def run_transcription(
     audio_file, model_size, speed_label, language,
     output_format, enable_diarization, num_speakers,
-    vad_silence_ms, vad_pad_ms,
+    vad_silence_ms, vad_pad_ms, names="",
     progress=gr.Progress(),
 ):
     """Streaming generator: yields partial transcript as segments arrive,
@@ -405,6 +574,15 @@ def run_transcription(
         return
 
     lang = (language or "").strip().lower() or None
+    if lang == "yue" and model_size != "large-v3":
+        yield "Cantonese needs the large-v3 model. Pick it under Model size.", None
+        return
+    # A cleared number field arrives as None.
+    if vad_silence_ms is None:
+        vad_silence_ms = DEFAULT_VAD_SILENCE_MS
+    if vad_pad_ms is None:
+        vad_pad_ms = DEFAULT_VAD_PAD_MS
+    names = " ".join((names or "").split()) or None
     preset = SPEED_PRESETS[speed_label]
     n_spk_req = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
     req_t0 = time.time()
@@ -415,12 +593,17 @@ def run_transcription(
     # ── Cache hit short-circuit (skips the CPU semaphore) ──
     fhash = file_hash(audio_file)
     key = _build_cache_key(fhash, model_size, speed_label, lang, output_format,
-                           enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms)
+                           enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
+                           names)
     cached = _result_cache.get(key) if fhash else None
     if cached is not None:
         log_event("cache_hit", key=str(key))
         progress(1.0, desc="Cached result")
-        yield cached[0], cached[1]
+        display, text, path = cached
+        if not os.path.exists(path):  # temp files get cleaned up under us
+            path = write_transcript(text, os.path.splitext(path)[1].lstrip("."))
+            _result_cache.put(key, (display, text, path))
+        yield display, path
         return
 
     # ── Serialize heavy CPU work ──
@@ -429,19 +612,19 @@ def run_transcription(
             for partial in _transcribe_stream(
                 audio_file, model_size, preset, lang, output_format,
                 enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-                progress, req_t0, key,
+                names, progress, req_t0, key,
             ):
                 yield partial
         except Exception as e:
-            import traceback
             log_event("request_error", error=str(e))
-            yield f"Error: {e}\n\n{traceback.format_exc()}", None
+            logger.exception("transcription failed")
+            yield f"Error: {e}", None
 
 
 def _transcribe_stream(
     audio_file, model_size, preset, lang, output_format,
     enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-    progress, req_t0, cache_key,
+    names, progress, req_t0, cache_key,
 ):
     with tempfile.TemporaryDirectory() as tmp:
         wav_path = os.path.join(tmp, "audio.wav")
@@ -477,8 +660,9 @@ def _transcribe_stream(
                 min_silence_duration_ms=int(vad_silence_ms),
                 speech_pad_ms=int(vad_pad_ms),
             ),
-            word_timestamps=False,
+            word_timestamps=True,  # segment times follow the words, not pauses
             condition_on_previous_text=False,
+            hotwords=names,
         )
         log_event("language_detected", language=info.language,
                   probability=round(float(info.language_probability), 3),
@@ -528,6 +712,7 @@ def _transcribe_stream(
 
         # 4) Optional diarization (failure -> fall back to plain, never lose work).
         diar_segs = []
+        diar_error = None
         if enable_diarization:
             progress(0.94, desc="Detecting speakers…")
             try:
@@ -535,25 +720,24 @@ def _transcribe_stream(
                 log_event("diarization_done",
                           speakers=len({s[2] for s in diar_segs}),
                           seconds=round(time.time() - t_trans_start - trans_seconds, 2))
+                if not diar_segs:
+                    diar_error = "every speech segment was too short to analyse"
             except Exception as e:
-                log_event("diarization_failed", error=str(e))
+                diar_error = str(e)
+                log_event("diarization_failed", error=diar_error)
 
         # 5) Final render in the chosen format.
-        if enable_diarization and diar_segs:
-            transcript_text = render_with_speakers(collected, diar_segs)
-        elif output_format == "SRT subtitles":
-            transcript_text = render_srt(collected)
+        if output_format == "SRT subtitles":
+            transcript_text = render_srt(collected, diar_segs)
         elif output_format == "Timestamped text":
-            transcript_text = render_timestamped(collected)
+            transcript_text = render_timestamped(collected, diar_segs)
+        elif diar_segs:
+            transcript_text = render_with_speakers(collected, diar_segs)
         else:
             transcript_text = render_plain(collected)
 
         ext = "srt" if output_format == "SRT subtitles" else "txt"
-        stable_path = os.path.join(
-            tempfile.gettempdir(), f"transcript_{int(time.time())}.{ext}"
-        )
-        with open(stable_path, "w", encoding="utf-8") as f:
-            f.write(transcript_text)
+        stable_path = write_transcript(transcript_text, ext)
 
         n_spk = len({s[2] for s in diar_segs}) if diar_segs else 0
         summary = (
@@ -563,16 +747,19 @@ def _transcribe_stream(
             + (f" | {n_spk} speakers" if n_spk else "")
             + f" | {trans_seconds:.1f}s ({info.duration/trans_seconds:.1f}x)"
         )
+        if diar_error:
+            summary += (f"\nSpeaker identification failed: {diar_error}. "
+                        "Showing the transcript without speaker labels.")
         progress(1.0, desc="Done!")
-        result = (f"{summary}\n\n{transcript_text}", stable_path)
+        display = f"{summary}\n\n{transcript_text}"
 
         # Cache for instant re-runs.
-        if cache_key is not None:
-            _result_cache.put(cache_key, result)
+        if cache_key[0] is not None and not diar_error:
+            _result_cache.put(cache_key, (display, transcript_text, stable_path))
 
         log_event("request_done",
                   total_seconds=round(time.time() - req_t0, 2))
-        yield result
+        yield display, stable_path
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────
@@ -599,8 +786,10 @@ with gr.Blocks() as demo:
         with gr.Column(scale=3):
             audio_input = gr.File(
                 label="Audio or Video File",
-                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg",
-                            ".mp4", ".mkv", ".mov", ".avi", ".webm"],
+                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
+                            ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
+                            ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
+                            ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
             )
         with gr.Column(scale=2):
             model_size = gr.Dropdown(
@@ -613,10 +802,15 @@ with gr.Blocks() as demo:
                 value=list(SPEED_PRESETS.keys())[1],
                 label="Speed mode",
             )
-            language = gr.Textbox(
-                label="Language (optional)",
-                placeholder="e.g. en, sw, fr — blank = auto-detect",
-                max_lines=1,
+            language = gr.Dropdown(
+                LANGUAGES, value="", label="Language",
+                info="type to search",
+            )
+            names = gr.Textbox(
+                label="Names and special terms (optional)",
+                placeholder="e.g. Mbeumo, De Ligt, Lammens",
+                info="helps with spelling; separate with commas",
+                max_lines=2,
             )
             output_format = gr.Radio(
                 ["Plain text", "Timestamped text", "SRT subtitles"],
@@ -639,12 +833,12 @@ with gr.Blocks() as demo:
 
     with gr.Accordion("Advanced (VAD / performance)", open=False):
         vad_silence_ms = gr.Number(
-            label="Min silence to split (ms)", value=300,
+            label="Min silence to split (ms)", value=DEFAULT_VAD_SILENCE_MS,
             minimum=50, maximum=2000, precision=0,
             info="Lower = more, shorter segments. Higher = fewer, longer ones.",
         )
         vad_pad_ms = gr.Number(
-            label="Speech padding (ms)", value=200,
+            label="Speech padding (ms)", value=DEFAULT_VAD_PAD_MS,
             minimum=0, maximum=500, precision=0,
             info="Audio kept around each speech segment to avoid clipping.",
         )
@@ -658,12 +852,13 @@ with gr.Blocks() as demo:
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,
-              vad_silence_ms, vad_pad_ms]
+              vad_silence_ms, vad_pad_ms, names]
 
     run_event = run_btn.click(
         fn=run_transcription,
         inputs=inputs,
         outputs=[output_text, download_file],
+        concurrency_limit=Config.MAX_CONCURRENT,
     )
     cancel_btn.click(fn=None, cancels=[run_event])
 
@@ -675,12 +870,18 @@ with gr.Blocks() as demo:
 
 
 def main():
+    # Exit normally on these, so the session folder is removed.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
     log_event("server_start",
               max_concurrent=Config.MAX_CONCURRENT,
               max_models=Config.MAX_MODELS_IN_CACHE)
     demo.launch(
         share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
-        server_port=7860, theme=theme, css=css,
+        # Port: GRADIO_SERVER_PORT if set, else the first free one from 7860 up,
+        # so opening the app twice works.
+        theme=theme, css=css,
         inbrowser=getattr(sys, "frozen", False) and
                   os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +
