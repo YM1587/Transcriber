@@ -1,11 +1,11 @@
 /* A quiet morning: soft sky, a small singing bird, sound bars growing like reeds. */
 :root {
-  --sky-top: #dcecfb; --sky-low: #fff4ec; --hill-far: #cfdcf6; --hill-near: #bfe0d3; --reed: #a9baf0;
+  --sky-low: #fff4ec; --hill-far: #cfdcf6; --hill-near: #bfe0d3; --reed: #a9baf0;
   --sheet: #ffffff; --ink: #2f3a63; --soft: #5f6a8f; --line: #dbe2f3; --field: #f6f8fe;
   --pen: #5164b8; --pen-deep: #43549f; --on-pen: #ffffff; --stop: #b0454c;
 }
 .dark {
-  --sky-top: #1d2444; --sky-low: #2e3560; --hill-far: #2a3360; --hill-near: #24485a; --reed: #46548f;
+  --sky-low: #2e3560; --hill-far: #2a3360; --hill-near: #24485a; --reed: #46548f;
   --sheet: #262e54; --ink: #edf0fc; --soft: #b3bce0; --line: #3c4676; --field: #1f2647;
   --pen: #a9b8f5; --pen-deep: #c3cefa; --on-pen: #1d2444; --stop: #ffb0ae;
 }
@@ -14,7 +14,18 @@
 .gradio-container { max-width: none !important; background: transparent !important; }
 #scene { position: fixed !important; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; padding: 0 !important; margin: 0 !important; border: 0 !important; }
 #scene > *, #scene .prose { position: static; }
-.sky { position: absolute; inset: 0; background: linear-gradient(var(--sky-top), var(--sky-low) 75%); }
+.sky { position: absolute; inset: 0; background: linear-gradient(#dcecfb, #fff4ec 75%); }
+.sky.night { background: linear-gradient(#1d2444, #2e3560 75%); opacity: 0; transition: opacity 1.6s ease-in-out; }
+.dark .sky.night { opacity: 1; }
+.night circle { fill: #f6f1dc; opacity: .75; }
+.night .twinkle { animation: twinkle 4s ease-in-out infinite; }
+@keyframes twinkle { 50% { opacity: .2; } }
+.orb { position: absolute; top: 48px; right: calc((100vw - 720px) / 4 - 48px); width: 96px; height: 96px; border-radius: 50%; transition: transform 1.6s ease-in-out, scale .2s; }
+.sun { background: radial-gradient(circle at 40% 35%, #ffe08c, #ffc65e); box-shadow: 0 0 0 14px #ffd97a40, 0 0 0 30px #ffd97a24; }
+.moon { background: radial-gradient(circle at 34% 38%, #dcd6bd 0 10%, transparent 11%), radial-gradient(circle at 64% 62%, #dcd6bd 0 14%, transparent 15%), radial-gradient(circle at 60% 26%, #dcd6bd 0 6%, transparent 7%), #f6f1dc; box-shadow: 0 0 0 14px #f6f1dc14; }
+.dark .sun, body:not(.dark) .moon { transform: translateY(100vh); }
+.hill path { transition: fill 1.6s ease-in-out; }
+#masthead :is(h1, p), #meaning p, #look::after { transition: color 1.6s ease-in-out; }
 .hill { position: absolute; left: 0; bottom: 0; width: 200vw; max-width: none; height: 26vh; animation: drift 90s linear infinite; }
 .hill.far { height: 34vh; animation-duration: 140s; }
 .hill.far path { fill: var(--hill-far); }
@@ -29,7 +40,7 @@
 
 /* Header */
 #masthead { padding: 0 !important; overflow: visible !important; }
-#masthead .row { display: flex; align-items: flex-end; gap: 14px; padding-right: 52px; }
+#masthead .row { display: flex; align-items: flex-end; gap: 14px; }
 #masthead h1 { font-size: 2.125rem; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink); }
 #masthead p { margin: 4px 0 6px; color: var(--soft); font-size: 1rem; }
 .bird { width: 92px; height: 74px; flex: none; margin-bottom: -4px; }
@@ -44,7 +55,20 @@ body .bird .song path:nth-child(3) { animation-delay: .6s; }
 @keyframes sing { 0%, 70%, 100% { opacity: 0; } 30% { opacity: 1; } }
 @keyframes bob { 50% { transform: translateY(-4px); } }
 @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.1); } }
-#look { position: absolute; top: 20px; right: 20px; width: 40px; min-width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 1.1rem; }
+
+/* Day and night: the sun is the switch. Pressing it lets the sun set behind the
+   hills and the moon rise. The button is an invisible spot over the drawing. */
+#look { position: fixed; z-index: 2; top: 48px; right: calc((100vw - 720px) / 4 - 48px); width: 96px; min-width: 96px; height: 96px; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; font-size: 0; overflow: visible; }
+#look::after { content: "Turn to night"; position: absolute; top: calc(100% + 12px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: .9375rem; font-weight: 500; color: var(--ink); }
+.dark #look::after { content: "Turn to day"; }
+body:has(#look:hover) .orb { scale: 1.07; }
+@media (max-width: 1000px) {
+  .orb { display: none; }
+  #look { position: absolute; top: 18px; right: 20px; width: 48px; min-width: 48px; height: 48px; background: radial-gradient(circle at 40% 35%, #ffe08c, #ffc65e); box-shadow: 0 0 0 6px #ffd97a55; }
+  .dark #look { background: radial-gradient(circle at 34% 38%, #dcd6bd 0 12%, transparent 13%), radial-gradient(circle at 64% 62%, #dcd6bd 0 16%, transparent 17%), #f6f1dc; box-shadow: 0 0 0 6px #f6f1dc22; }
+  #look::after { display: none; }
+  #masthead .row { padding-right: 64px; }
+}
 
 /* The one card everything sits on */
 #card, #result { background: var(--sheet); border: 1px solid var(--line); border-radius: 20px; padding: 22px; gap: 12px; }
@@ -85,9 +109,10 @@ body .bird .song path:nth-child(3) { animation-delay: .6s; }
   .gradio-container.gradio-container main { padding: 18px 10px 40px !important; }
   #card, #result { padding: 16px; border-radius: 16px; }
   .bird { width: 60px; height: 48px; }
-  #masthead .row { gap: 8px; }
+  #masthead .row { gap: 8px; align-items: flex-start; }
   #masthead h1 { font-size: 1.75rem; }
-  #look { right: 10px; }
+  #look { right: 16px; }
+  .gradio-container .main.fillable { padding: 0 !important; }
   #masthead p { font-size: .9375rem; }
   .reeds i:nth-child(even) { display: none; }
 }

@@ -907,7 +907,7 @@ def step_title(number: int, text: str):
 
 
 # Gradio follows the computer's light or dark setting. This page is light unless
-# the person presses the moon, and it remembers their choice.
+# the person presses the sun, and it remembers their choice.
 LOAD_LOOK_JS = """() => {
     const dark = localStorage.getItem("transcriber-look") === "dark";
     for (const e of [document.documentElement, document.body]) e.classList.remove("dark");
@@ -923,7 +923,7 @@ with gr.Blocks(title="Chiriku", fill_width=True) as demo:
     gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Chiriku</h1>
         <p>Turns recordings into text, privately on your computer.</p>
         </div></div>""", elem_id="masthead")
-    look_btn = gr.Button("\N{LAST QUARTER MOON}", elem_id="look", size="sm")
+    look_btn = gr.Button("Change between day and night", elem_id="look", size="sm")
 
     with gr.Column(elem_id="card"):
         step_title(1, "Add your recording")
