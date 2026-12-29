@@ -329,6 +329,9 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
         return []
     # 0 / None means auto-detect; 1 is a real answer, not a request to guess.
     n = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
+    if n is not None and n > len(valid_segs):
+        raise ValueError(f"{n} speakers requested, but only {len(valid_segs)} "
+                         "usable speech segment(s) were found")
     if n == 1 or len(valid_segs) == 1:
         return [(seg.start, seg.end, "SPEAKER_00") for seg in valid_segs]
 
@@ -531,6 +534,7 @@ def _transcribe_stream(
 
         # 4) Optional diarization (failure -> fall back to plain, never lose work).
         diar_segs = []
+        diar_error = None
         if enable_diarization:
             progress(0.94, desc="Detecting speakers…")
             try:
@@ -538,8 +542,11 @@ def _transcribe_stream(
                 log_event("diarization_done",
                           speakers=len({s[2] for s in diar_segs}),
                           seconds=round(time.time() - t_trans_start - trans_seconds, 2))
+                if not diar_segs:
+                    diar_error = "every speech segment was too short to analyse"
             except Exception as e:
-                log_event("diarization_failed", error=str(e))
+                diar_error = str(e)
+                log_event("diarization_failed", error=diar_error)
 
         # 5) Final render in the chosen format.
         if output_format == "SRT subtitles":
@@ -566,11 +573,14 @@ def _transcribe_stream(
             + (f" | {n_spk} speakers" if n_spk else "")
             + f" | {trans_seconds:.1f}s ({info.duration/trans_seconds:.1f}x)"
         )
+        if diar_error:
+            summary += (f"\nSpeaker identification failed: {diar_error}. "
+                        "Showing the transcript without speaker labels.")
         progress(1.0, desc="Done!")
         result = (f"{summary}\n\n{transcript_text}", stable_path)
 
         # Cache for instant re-runs.
-        if cache_key is not None:
+        if cache_key is not None and not diar_error:
             _result_cache.put(cache_key, result)
 
         log_event("request_done",
