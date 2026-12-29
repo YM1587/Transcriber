@@ -968,9 +968,10 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
                 info="Downloaded once, the first time you use it",
             )
             with gr.Accordion("Fine tuning", open=False):
-                speed_choice = gr.Dropdown(
-                    list(SPEED_PRESETS.keys()),
-                    value=list(SPEED_PRESETS.keys())[1],
+                speed_choice = gr.Radio(
+                    list(zip(("Most careful", "Balanced", "Fastest"),
+                             SPEED_PRESETS)),
+                    value=list(SPEED_PRESETS)[1],
                     label="Speed or accuracy",
                 )
                 vad_silence_ms = gr.Number(
@@ -993,9 +994,9 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
     with gr.Column(elem_id="result"):
         status_text = gr.Markdown("", elem_id="status")
         output_text = gr.Textbox(
-            label="Your transcript", lines=8, max_lines=24, interactive=False,
+            label="Your transcript", lines=4, max_lines=24, interactive=False,
             elem_id="transcript", buttons=["copy"],
-            placeholder="The text appears here while the recording is being read.",
+            placeholder="Your words will appear here.",
         )
         download_file = gr.DownloadButton(
             "Download transcript", interactive=False, elem_id="save",
