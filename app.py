@@ -693,7 +693,9 @@ def main():
               max_models=Config.MAX_MODELS_IN_CACHE)
     demo.launch(
         share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
-        server_port=7860, theme=theme, css=css,
+        # Port: GRADIO_SERVER_PORT if set, else the first free one from 7860 up,
+        # so opening the app twice works.
+        theme=theme, css=css,
         inbrowser=getattr(sys, "frozen", False) and
                   os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +
