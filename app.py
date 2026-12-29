@@ -912,10 +912,34 @@ LOAD_LOOK_JS = """() => {
     const dark = localStorage.getItem("transcriber-look") === "dark";
     for (const e of [document.documentElement, document.body]) e.classList.remove("dark");
     document.body.classList.toggle("dark", dark);
+    // Lets the page's colours fade into each other instead of jumping.
+    const colours = ["--sheet", "--ink", "--soft", "--line", "--field", "--pen",
+                     "--pen-deep", "--on-pen", "--stop"];
+    for (const name of colours) {
+        try {
+            CSS.registerProperty({name, syntax: "<color>", inherits: true, initialValue: "gray"});
+        } catch { /* already done, or an older browser */ }
+    }
+    setTimeout(() => {
+        document.body.style.transition = colours.map((name) => name + " .9s").join(", ");
+    }, 300);
 }"""
+# The switch plays a sunset or a sunrise (see style.css); the page changes its own
+# colours halfway, at dusk. Pressing it again meanwhile skips to the end.
 SWITCH_LOOK_JS = """() => {
-    const dark = document.body.classList.toggle("dark");
+    if (window.finishSky) return window.finishSky();
+    const body = document.body, dark = !body.classList.contains("dark");
     localStorage.setItem("transcriber-look", dark ? "dark" : "light");
+    const change = () => body.classList.toggle("dark", dark);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+    body.classList.add(dark ? "setting" : "rising");
+    const timers = [setTimeout(change, dark ? 2600 : 3400), setTimeout(() => window.finishSky(), 6050)];
+    window.finishSky = () => {
+        timers.forEach(clearTimeout);
+        change();
+        body.classList.remove("setting", "rising");
+        window.finishSky = null;
+    };
 }"""
 
 # While it works, the bird sits on a wire and moves along it with the percentage.

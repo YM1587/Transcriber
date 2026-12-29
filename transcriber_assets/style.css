@@ -15,17 +15,57 @@
 #scene { position: fixed !important; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; padding: 0 !important; margin: 0 !important; border: 0 !important; }
 #scene > *, #scene .prose { position: static; }
 .sky { position: absolute; inset: 0; background: linear-gradient(#dcecfb, #fff4ec 75%); }
-.sky.night { background: linear-gradient(#1d2444, #2e3560 75%); opacity: 0; transition: opacity 1.6s ease-in-out; }
+.sky.night { background: linear-gradient(#1d2444, #2e3560 75%); opacity: 0; }
+.sky.dusk { background: linear-gradient(#7f8fce, #d9a3bd 32%, #ffae85 56%, #ffd08f 76%); opacity: 0; }
 .dark .sky.night { opacity: 1; }
 .night circle { fill: #f6f1dc; opacity: .75; }
 .night .twinkle { animation: twinkle 4s ease-in-out infinite; }
 @keyframes twinkle { 50% { opacity: .2; } }
-.orb { position: absolute; top: 48px; right: calc((100vw - 720px) / 4 - 48px); width: 96px; height: 96px; border-radius: 50%; transition: transform 1.6s ease-in-out, scale .2s; }
+.orb { position: absolute; top: 48px; right: calc((100vw - 720px) / 4 - 48px); width: 96px; height: 96px; border-radius: 50%; transition: scale .2s; }
 .sun { background: radial-gradient(circle at 40% 35%, #ffe08c, #ffc65e); box-shadow: 0 0 0 14px #ffd97a40, 0 0 0 30px #ffd97a24; }
 .moon { background: radial-gradient(circle at 34% 38%, #dcd6bd 0 10%, transparent 11%), radial-gradient(circle at 64% 62%, #dcd6bd 0 14%, transparent 15%), radial-gradient(circle at 60% 26%, #dcd6bd 0 6%, transparent 7%), #f6f1dc; box-shadow: 0 0 0 14px #f6f1dc14; }
-.dark .sun, body:not(.dark) .moon { transform: translateY(100vh); }
-.hill path { transition: fill 1.6s ease-in-out; }
-#masthead :is(h1, p), #meaning p, #look::after { transition: color 1.6s ease-in-out; }
+/* Low sun: redder, laid over the yellow one */
+.sun::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: linear-gradient(#ffb04f, #f4694a); opacity: 0; }
+/* Light spreading along the horizon from where the sun goes down or comes up */
+.glow { position: absolute; right: calc((100vw - 720px) / 4 - 70vw); bottom: -30vh; width: 140vw; height: 100vh; background: radial-gradient(closest-side, #ffc36bd9, #ff8d6680 38%, transparent); opacity: 0; }
+.dark .sun, body:not(.dark) .moon { translate: 0 100vh; }
+
+/* Sunset and sunrise, six seconds each. The page adds the class "setting" or
+   "rising" when the switch is pressed and changes its own colours at dusk. */
+body.setting .sun { animation: sun-down 6s both; }
+body.setting .sun::after { animation: redden 6s both; }
+body.setting .moon { animation: moon-up 6s both; }
+body.setting .glow { animation: glow 6s both; }
+body.setting .dusk { animation: dusk 6s both; }
+body.setting .night { animation: nightfall 6s both; }
+body.rising .sun { animation: sun-down 6s reverse both; }
+body.rising .sun::after { animation: redden 6s reverse both; }
+body.rising .moon { animation: moon-up 6s reverse both; }
+body.rising .glow { animation: glow 6s reverse both; }
+body.rising .dusk { animation: dusk 6s reverse both; }
+body.rising .night { animation: nightfall 6s reverse both; }
+/* The land loses the daylight before it is dark. "Important" because Gradio adds a
+   stronger copy of the plain colour rules. */
+body:is(.setting, .rising):not(.dark) .hill.far path { fill: #a992bf !important; }
+body:is(.setting, .rising):not(.dark) .hill.near path { fill: #7f9a9c !important; }
+body:is(.setting, .rising):not(.dark) .reeds i { background-color: #75689f !important; }
+body:is(.setting, .rising) #look { animation: look-away 6s both; }
+@keyframes sun-down {
+  0% { translate: 0 0; scale: 1; animation-timing-function: cubic-bezier(.45, .05, .7, .75); }
+  42% { translate: 26px calc(76vh - 150px); scale: 1.35; animation-timing-function: linear; }
+  66%, 100% { translate: 40px 100vh; scale: 1.5; }
+}
+@keyframes redden { 8% { opacity: 0; } 42%, 100% { opacity: 1; } }
+@keyframes glow { 12% { opacity: 0; } 46% { opacity: 1; } 60% { opacity: .85; } 88%, 100% { opacity: 0; } }
+@keyframes dusk { 0% { opacity: 0; } 40%, 100% { opacity: 1; } }
+@keyframes nightfall { 0%, 38% { opacity: 0; } 62% { opacity: .72; } 92%, 100% { opacity: 1; } }
+@keyframes moon-up {
+  0%, 56% { translate: -40px 100vh; scale: 1.25; animation-timing-function: cubic-bezier(.25, .5, .4, 1); }
+  100% { translate: 0 0; scale: 1; }
+}
+@keyframes look-away { 12%, 88% { opacity: 0; } }
+.hill path { transition: fill 2.4s ease-in-out; }
+.reeds i { transition: background-color 2.4s ease-in-out; }
 .hill { position: absolute; left: 0; bottom: 0; width: 200vw; max-width: none; height: 26vh; animation: drift 90s linear infinite; }
 .hill.far { height: 34vh; animation-duration: 140s; }
 .hill.far path { fill: var(--hill-far); }
