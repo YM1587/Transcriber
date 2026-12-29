@@ -608,6 +608,14 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
             for seg, label in zip(valid_segs, labels)]
 
 
+def name_speakers(diar_segs):
+    """Replace SPEAKER_nn with Speaker 1, 2, ... in order of first appearance."""
+    names: dict = {}
+    for _, _, label in sorted(diar_segs, key=lambda s: s[0]):
+        names.setdefault(label, f"Speaker {len(names) + 1}")
+    return [(start, end, names[label]) for start, end, label in diar_segs]
+
+
 def assign_speaker(seg_start: float, seg_end: float, diar_segs) -> str:
     """Speaker with the most overlap with the segment, else the nearest one."""
     if not diar_segs:
@@ -797,6 +805,7 @@ def _transcribe_stream(
                 log_event("diarization_done",
                           speakers=len({s[2] for s in diar_segs}),
                           seconds=round(time.time() - t_trans_start - trans_seconds, 2))
+                diar_segs = name_speakers(diar_segs)
                 if not diar_segs:
                     diar_error = "every speech segment was too short to analyse"
             except Exception as e:

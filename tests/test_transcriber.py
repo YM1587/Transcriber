@@ -74,12 +74,12 @@ def test_srt_with_speakers_is_still_srt(wav, model):
     assert path.endswith(".srt") and len(blocks) == 6
     number, times, text = blocks[1].split("\n")
     assert (number, times) == ("2", "00:00:02,000 --> 00:00:04,000")
-    assert text.startswith("SPEAKER_") and text.endswith(": line 1")
+    assert text == "Speaker 2: line 1"
 
 
 def test_timestamps_kept_with_speakers(wav, model):
     text, _ = run(wav, "Timestamped text", diar=True, speakers=2)
-    assert "[2.0s] SPEAKER_" in text
+    assert "[2.0s] Speaker 2: line 1" in text
 
 
 def test_srt_numbers_have_no_gaps():
@@ -339,3 +339,9 @@ def test_uncertain_language_is_pointed_out():
     assert "Swahili is a guess" in app.describe_result(info, None, [], 5)
     assert "guess" not in app.describe_result(info, "sw", [], 5)
     assert "5 minutes of audio" in app.describe_result(info, "sw", [], 5)
+
+
+def test_speakers_are_numbered_by_first_appearance():
+    turns = [(4, 6, "SPEAKER_00"), (0, 2, "SPEAKER_03"), (2, 4, "SPEAKER_00")]
+    assert [t[2] for t in app.name_speakers(turns)] == [
+        "Speaker 2", "Speaker 1", "Speaker 2"]
