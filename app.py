@@ -70,7 +70,7 @@ os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 import numpy as np
 import ctranslate2
 import gradio as gr
-from faster_whisper import WhisperModel
+from faster_whisper import WhisperModel, download_model
 import imageio_ffmpeg
 import soundfile as sf
 
@@ -239,6 +239,15 @@ def log_event(event: str, **fields) -> None:
 
 
 # ─── Model loading ──────────────────────────────────────────────────────────
+
+def is_downloaded(size: str) -> bool:
+    """Whether a model is already on this computer."""
+    try:
+        download_model(size, local_files_only=True)
+        return True
+    except (OSError, ValueError):
+        return False
+
 
 def load_model(size: str) -> Tuple[WhisperModel, str]:
     """Load a model on the best working device; return it and the device name.
@@ -691,7 +700,12 @@ def _transcribe_stream(
             return
 
         # 2) Load model (cached) and start transcription.
-        progress(0.10, desc="Loading Whisper model…")
+        progress(0.10, desc="Loading the speech model…")
+        if not is_downloaded(model_size):
+            size = MODELS[model_size][1] if model_size in MODELS else "large"
+            yield (f"Downloading the speech model ({size}). This happens once and "
+                   "can take several minutes on a slow connection.\n\n"
+                   "Transcription starts by itself when it finishes."), None
         model = get_model(model_size)
 
         progress(0.15, desc="Transcribing…")

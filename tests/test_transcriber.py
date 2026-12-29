@@ -50,6 +50,7 @@ def model(monkeypatch, tmp_path):
                 language="en", language_probability=1.0, duration=12.0)
 
     monkeypatch.setattr(app, "get_model", lambda size: Stub())
+    monkeypatch.setattr(app, "is_downloaded", lambda size: True)
     monkeypatch.setattr(app, "_result_cache", app.ResultCache(8))
     monkeypatch.setattr(app.tempfile, "tempdir", str(tmp_path))
     return calls
@@ -291,3 +292,21 @@ def test_falls_back_to_processor_when_the_graphics_card_fails(monkeypatch):
     tried.clear()
     monkeypatch.setenv("TRANSCRIBER_DEVICE", "cpu")
     assert app.load_model("tiny")[1] == "cpu" and tried == [("cpu", "int8")]
+
+
+def test_download_message_only_when_needed(wav, model, monkeypatch):
+    def messages():
+        monkeypatch.setattr(app, "_result_cache", app.ResultCache(8))
+        return [text for text, _ in app.run_transcription(
+            wav, "small", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
+            300, 200, progress=lambda *a, **k: None)]
+    assert not any("Downloading" in text for text in messages())
+    monkeypatch.setattr(app, "is_downloaded", lambda size: False)
+    assert "Downloading the speech model (500 MB)" in messages()[0]
+
+
+def test_is_downloaded_is_false_for_a_missing_model(tmp_path, monkeypatch):
+    def missing(size, local_files_only):
+        raise FileNotFoundError(size)  # huggingface_hub's error is an OSError too
+    monkeypatch.setattr(app, "download_model", missing)
+    assert app.is_downloaded("small") is False
