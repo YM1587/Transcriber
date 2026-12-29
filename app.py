@@ -642,7 +642,6 @@ def run_transcription(
     audio_file, model_size, speed_label, language,
     output_format, enable_diarization, num_speakers,
     vad_silence_ms, vad_pad_ms, names="",
-    progress=gr.Progress(),
 ):
     """Streaming generator of (status message, transcript, file path).
 
@@ -678,7 +677,6 @@ def run_transcription(
     cached = _result_cache.get(key) if fhash else None
     if cached is not None:
         log_event("cache_hit", key=str(key))
-        progress(1.0, desc="Cached result")
         status, text, path = cached
         if not os.path.exists(path):  # temp files get cleaned up under us
             path = write_transcript(text, os.path.splitext(path)[1].lstrip("."))
@@ -692,7 +690,7 @@ def run_transcription(
         yield from _transcribe_stream(
             audio_file, model_size, preset, lang, output_format,
             enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-            names, progress, req_t0, key,
+            names, req_t0, key,
         )
     except Exception as e:
         log_event("request_error", error=str(e))
@@ -703,14 +701,14 @@ def run_transcription(
 def _transcribe_stream(
     audio_file, model_size, preset, lang, output_format,
     enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-    names, progress, req_t0, cache_key,
+    names, req_t0, cache_key,
 ):
     os.makedirs(SESSION_DIR, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=SESSION_DIR) as tmp:
         wav_path = os.path.join(tmp, "audio.wav")
 
         # 1) Single shared WAV extraction (fixes the double-decode bug).
-        progress(0.06, desc="Extracting audio…")
+        yield "Reading the recording…", "", None
         try:
             extract_wav(audio_file, wav_path)
         except Exception as e:
@@ -724,15 +722,16 @@ def _transcribe_stream(
             return
 
         # 2) Load model (cached) and start transcription.
-        progress(0.10, desc="Loading the speech model…")
-        if not is_downloaded(model_size):
+        if is_downloaded(model_size):
+            yield "Getting the speech model ready…", "", None
+        else:
             size = MODELS[model_size][1] if model_size in MODELS else "large"
             yield (f"Downloading the speech model ({size}). This happens once and "
                    "can take several minutes on a slow connection. Transcription "
                    "starts by itself when it finishes."), "", None
         model = get_model(model_size)
 
-        progress(0.15, desc="Transcribing…")
+        yield "Listening…", "", None
         t_trans_start = time.time()
         segments, info = model.transcribe(
             wav_path,
@@ -774,12 +773,8 @@ def _transcribe_stream(
             now = time.time()
             throttle = now - last_yield >= Config.STREAM_YIELD_INTERVAL_S
             if throttle or len(collected) == 1:
-                progress(
-                    min(0.92, 0.15 + 0.77 * (seg.end / duration if duration else 0)),
-                    desc=(f"Transcribing… {seg.end/60:.1f}/{duration/60:.1f} min"
-                          if duration else "Transcribing…"),
-                )
-                yield "Writing down what is said…", "\n".join(preview_lines), None
+                done = f" {min(99, 100 * seg.end / duration):.0f}%" if duration else ""
+                yield f"Writing down what is said…{done}", "\n".join(preview_lines), None
                 last_yield = now
 
         trans_seconds = time.time() - t_trans_start
@@ -799,7 +794,7 @@ def _transcribe_stream(
         diar_segs = []
         diar_error = None
         if enable_diarization:
-            progress(0.94, desc="Detecting speakers…")
+            yield "Working out who is speaking…", "\n".join(preview_lines), None
             try:
                 diar_segs = diarize_mfcc(wav_path, collected, n_spk_req)
                 log_event("diarization_done",
@@ -829,7 +824,6 @@ def _transcribe_stream(
         if diar_error:
             status += (f" Speaker identification failed: {diar_error}. "
                        "Showing the transcript without speaker labels.")
-        progress(1.0, desc="Done!")
 
         # Cache for instant re-runs.
         if cache_key[0] is not None and not diar_error:
@@ -1024,7 +1018,7 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
         fn=run_transcription,
         inputs=inputs,
         outputs=[status_text, output_text, download_file],
-        show_progress_on=output_text,
+        show_progress="hidden",  # it would cover the text; the status line shows it
         concurrency_limit=Config.MAX_CONCURRENT,
     )
     run_event.then(

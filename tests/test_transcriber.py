@@ -60,7 +60,7 @@ def run(wav, fmt="Plain text", diar=False, speakers=0, silence=300, pad=200,
         lang="", size="tiny"):
     status, text, path = list(app.run_transcription(
         wav, size, list(app.SPEED_PRESETS)[1], lang, fmt, diar, speakers,
-        silence, pad, progress=lambda *a, **k: None))[-1]
+        silence, pad))[-1]
     return f"{status} {text}".strip(), path
 
 
@@ -251,7 +251,7 @@ def test_names_are_passed_to_whisper_and_cached_separately(wav, model):
     def go(names):
         list(app.run_transcription(
             wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
-            300, 200, names, progress=lambda *a, **k: None))
+            300, 200, names))
     go(" Mbeumo,\n De Ligt ")
     go("")
     assert [call["hotwords"] for call in model] == ["Mbeumo, De Ligt", None]
@@ -300,10 +300,10 @@ def test_download_message_only_when_needed(wav, model, monkeypatch):
         monkeypatch.setattr(app, "_result_cache", app.ResultCache(8))
         return [status for status, _, _ in app.run_transcription(
             wav, "small", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
-            300, 200, progress=lambda *a, **k: None)]
+            300, 200)]
     assert not any("Downloading" in text for text in messages())
     monkeypatch.setattr(app, "is_downloaded", lambda size: False)
-    assert "Downloading the speech model (500 MB)" in messages()[0]
+    assert "Downloading the speech model (500 MB)" in messages()[1]
 
 
 def test_is_downloaded_is_false_for_a_missing_model(tmp_path, monkeypatch):
@@ -317,7 +317,7 @@ def test_abandoned_job_does_not_block_the_next_one(wav, model):
     import threading
     abandoned = app.run_transcription(
         wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
-        300, 200, progress=lambda *a, **k: None)
+        300, 200)
     next(abandoned)  # as after Cancel: started, never finished or closed
     results = []
     worker = threading.Thread(target=lambda: results.append(run(wav)), daemon=True)
@@ -329,7 +329,7 @@ def test_abandoned_job_does_not_block_the_next_one(wav, model):
 def test_transcript_holds_only_what_was_said(wav, model):
     status, text, path = list(app.run_transcription(
         wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", True, 2,
-        300, 200, progress=lambda *a, **k: None))[-1]
+        300, 200))[-1]
     assert status.startswith("Done in 1 second: English, 2 speakers, 12 seconds")
     assert "English" not in text and text == Path(path).read_text(encoding="utf-8")
 
@@ -345,3 +345,13 @@ def test_speakers_are_numbered_by_first_appearance():
     turns = [(4, 6, "SPEAKER_00"), (0, 2, "SPEAKER_03"), (2, 4, "SPEAKER_00")]
     assert [t[2] for t in app.name_speakers(turns)] == [
         "Speaker 2", "Speaker 1", "Speaker 2"]
+
+
+def test_progress_is_reported_while_text_arrives(wav, model):
+    updates = list(app.run_transcription(
+        wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", True, 2, 300, 200))
+    messages = [status for status, _, _ in updates]
+    assert messages[0] == "Reading the recording…"
+    assert "Writing down what is said… 17%" in messages
+    assert messages[-2] == "Working out who is speaking…"
+    assert "line 5" in updates[-2][1]
