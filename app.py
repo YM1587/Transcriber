@@ -239,18 +239,23 @@ def render_plain(segs) -> str:
     return " ".join(s.text.strip() for s in segs if s.text.strip())
 
 
-def render_timestamped(segs) -> str:
-    return "\n".join(f"[{s.start:.1f}s] {s.text.strip()}"
-                     for s in segs if s.text.strip())
+def _speaker_prefix(seg, diar_segs) -> str:
+    return f"{assign_speaker(seg.start, seg.end, diar_segs)}: " if diar_segs else ""
 
 
-def render_srt(segs) -> str:
+def render_timestamped(segs, diar_segs=()) -> str:
+    return "\n".join(
+        f"[{s.start:.1f}s] {_speaker_prefix(s, diar_segs)}{s.text.strip()}"
+        for s in segs if s.text.strip())
+
+
+def render_srt(segs, diar_segs=()) -> str:
     lines: List[str] = []
     spoken = [s for s in segs if s.text.strip()]
     for i, s in enumerate(spoken, 1):
         lines += [str(i),
                   f"{format_timestamp(s.start)} --> {format_timestamp(s.end)}",
-                  s.text.strip(), ""]
+                  _speaker_prefix(s, diar_segs) + s.text.strip(), ""]
     return "\n".join(lines)
 
 
@@ -537,12 +542,12 @@ def _transcribe_stream(
                 log_event("diarization_failed", error=str(e))
 
         # 5) Final render in the chosen format.
-        if enable_diarization and diar_segs:
-            transcript_text = render_with_speakers(collected, diar_segs)
-        elif output_format == "SRT subtitles":
-            transcript_text = render_srt(collected)
+        if output_format == "SRT subtitles":
+            transcript_text = render_srt(collected, diar_segs)
         elif output_format == "Timestamped text":
-            transcript_text = render_timestamped(collected)
+            transcript_text = render_timestamped(collected, diar_segs)
+        elif diar_segs:
+            transcript_text = render_with_speakers(collected, diar_segs)
         else:
             transcript_text = render_plain(collected)
 
