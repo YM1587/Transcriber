@@ -555,14 +555,15 @@ def assign_speaker(seg_start: float, seg_end: float, diar_segs) -> str:
 # ─── Core transcription (streaming generator) ───────────────────────────────
 
 def _build_cache_key(fhash, model_size, speed_label, lang, fmt,
-                     diar, n_spk, vad_sil, vad_pad):
-    return (fhash, model_size, speed_label, lang, fmt, diar, n_spk, vad_sil, vad_pad)
+                     diar, n_spk, vad_sil, vad_pad, names):
+    return (fhash, model_size, speed_label, lang, fmt, diar, n_spk, vad_sil,
+            vad_pad, names)
 
 
 def run_transcription(
     audio_file, model_size, speed_label, language,
     output_format, enable_diarization, num_speakers,
-    vad_silence_ms, vad_pad_ms,
+    vad_silence_ms, vad_pad_ms, names="",
     progress=gr.Progress(),
 ):
     """Streaming generator: yields partial transcript as segments arrive,
@@ -581,6 +582,7 @@ def run_transcription(
         vad_silence_ms = DEFAULT_VAD_SILENCE_MS
     if vad_pad_ms is None:
         vad_pad_ms = DEFAULT_VAD_PAD_MS
+    names = " ".join((names or "").split()) or None
     preset = SPEED_PRESETS[speed_label]
     n_spk_req = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
     req_t0 = time.time()
@@ -591,7 +593,8 @@ def run_transcription(
     # ── Cache hit short-circuit (skips the CPU semaphore) ──
     fhash = file_hash(audio_file)
     key = _build_cache_key(fhash, model_size, speed_label, lang, output_format,
-                           enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms)
+                           enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
+                           names)
     cached = _result_cache.get(key) if fhash else None
     if cached is not None:
         log_event("cache_hit", key=str(key))
@@ -609,7 +612,7 @@ def run_transcription(
             for partial in _transcribe_stream(
                 audio_file, model_size, preset, lang, output_format,
                 enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-                progress, req_t0, key,
+                names, progress, req_t0, key,
             ):
                 yield partial
         except Exception as e:
@@ -621,7 +624,7 @@ def run_transcription(
 def _transcribe_stream(
     audio_file, model_size, preset, lang, output_format,
     enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-    progress, req_t0, cache_key,
+    names, progress, req_t0, cache_key,
 ):
     with tempfile.TemporaryDirectory() as tmp:
         wav_path = os.path.join(tmp, "audio.wav")
@@ -659,6 +662,7 @@ def _transcribe_stream(
             ),
             word_timestamps=True,  # segment times follow the words, not pauses
             condition_on_previous_text=False,
+            hotwords=names,
         )
         log_event("language_detected", language=info.language,
                   probability=round(float(info.language_probability), 3),
@@ -802,6 +806,12 @@ with gr.Blocks() as demo:
                 LANGUAGES, value="", label="Language",
                 info="type to search",
             )
+            names = gr.Textbox(
+                label="Names and special terms (optional)",
+                placeholder="e.g. Mbeumo, De Ligt, Lammens",
+                info="helps with spelling; separate with commas",
+                max_lines=2,
+            )
             output_format = gr.Radio(
                 ["Plain text", "Timestamped text", "SRT subtitles"],
                 value="Plain text", label="Output format",
@@ -842,7 +852,7 @@ with gr.Blocks() as demo:
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,
-              vad_silence_ms, vad_pad_ms]
+              vad_silence_ms, vad_pad_ms, names]
 
     run_event = run_btn.click(
         fn=run_transcription,

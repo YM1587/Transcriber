@@ -242,3 +242,13 @@ def test_weak_separation_counts_as_one_speaker(wav, monkeypatch):
 def test_segment_times_follow_words(wav, model):
     run(wav)
     assert model[0]["word_timestamps"] is True
+
+
+def test_names_are_passed_to_whisper_and_cached_separately(wav, model):
+    def go(names):
+        list(app.run_transcription(
+            wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
+            300, 200, names, progress=lambda *a, **k: None))
+    go(" Mbeumo,\n De Ligt ")
+    go("")
+    assert [call["hotwords"] for call in model] == ["Mbeumo, De Ligt", None]
