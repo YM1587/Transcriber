@@ -310,3 +310,16 @@ def test_is_downloaded_is_false_for_a_missing_model(tmp_path, monkeypatch):
         raise FileNotFoundError(size)  # huggingface_hub's error is an OSError too
     monkeypatch.setattr(app, "download_model", missing)
     assert app.is_downloaded("small") is False
+
+
+def test_abandoned_job_does_not_block_the_next_one(wav, model):
+    import threading
+    abandoned = app.run_transcription(
+        wav, "tiny", list(app.SPEED_PRESETS)[1], "", "Plain text", False, 0,
+        300, 200, progress=lambda *a, **k: None)
+    next(abandoned)  # as after Cancel: started, never finished or closed
+    results = []
+    worker = threading.Thread(target=lambda: results.append(run(wav)), daemon=True)
+    worker.start()
+    worker.join(10)
+    assert results and "line 5" in results[0][0]

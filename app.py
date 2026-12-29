@@ -369,14 +369,6 @@ def file_hash(path: str) -> Optional[str]:
         return None
 
 
-# ─── Concurrency limiter ────────────────────────────────────────────────────
-
-# faster-whisper on CPU is CPU-bound and saturates all cores. Allowing N>1
-# concurrent runs causes context-switch/cache thrash and slows *both* users.
-# Serialize heavy work; cheap requests (cache hits) skip the semaphore.
-_inference_sem = threading.Semaphore(Config.MAX_CONCURRENT)
-
-
 # ─── Audio I/O ──────────────────────────────────────────────────────────────
 
 def probe_duration(path: str) -> float:
@@ -646,7 +638,7 @@ def run_transcription(
               language=lang, format=output_format, diar=enable_diarization,
               n_speakers=n_spk_req)
 
-    # ── Cache hit short-circuit (skips the CPU semaphore) ──
+    # ── Cache hit short-circuit ──
     fhash = file_hash(audio_file)
     key = _build_cache_key(fhash, model_size, speed_label, lang, output_format,
                            enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
@@ -662,19 +654,18 @@ def run_transcription(
         yield display, path
         return
 
-    # ── Serialize heavy CPU work ──
-    with _inference_sem:
-        try:
-            for partial in _transcribe_stream(
-                audio_file, model_size, preset, lang, output_format,
-                enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-                names, progress, req_t0, key,
-            ):
-                yield partial
-        except Exception as e:
-            log_event("request_error", error=str(e))
-            logger.exception("transcription failed")
-            yield f"Error: {e}", None
+    # The queue's concurrency_limit decides how many of these run at once. Do not
+    # hold a lock here: a cancelled job may never get to release it.
+    try:
+        yield from _transcribe_stream(
+            audio_file, model_size, preset, lang, output_format,
+            enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
+            names, progress, req_t0, key,
+        )
+    except Exception as e:
+        log_event("request_error", error=str(e))
+        logger.exception("transcription failed")
+        yield f"Error: {e}", None
 
 
 def _transcribe_stream(
@@ -682,7 +673,8 @@ def _transcribe_stream(
     enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
     names, progress, req_t0, cache_key,
 ):
-    with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=SESSION_DIR) as tmp:
         wav_path = os.path.join(tmp, "audio.wav")
 
         # 1) Single shared WAV extraction (fixes the double-decode bug).
