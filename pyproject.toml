@@ -38,6 +38,9 @@ cli = [
     "pyannote.audio>=4,<5",
     "torch"
 ]
+test = [
+    "pytest"
+]
 build = [
     "pyinstaller>=6.0.0"
 ]

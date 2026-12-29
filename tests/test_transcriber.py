@@ -1,0 +1,172 @@
+"""Fast tests: no model downloads, no network. Run: python -m pytest tests"""
+
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import app
+import transcribe_diarize as cli
+
+SR = 16000
+
+
+def seg(start, end, text):
+    return SimpleNamespace(start=start, end=end, text=text)
+
+
+SEGMENTS = [seg(2 * i, 2 * i + 2, f"line {i}") for i in range(6)]
+
+
+@pytest.fixture
+def wav(tmp_path):
+    """Six 2-second turns alternating between a low and a high buzzing voice."""
+    t = np.arange(SR * 2) / SR
+    rng = np.random.default_rng(0)
+
+    def voice(f0):
+        tone = sum(np.sin(2 * np.pi * f0 * k * t) / k for k in range(1, 12))
+        return 0.1 * tone + rng.normal(0, 0.005, len(t))
+
+    path = tmp_path / "talk.wav"
+    sf.write(path, np.concatenate([voice(110 if i % 2 else 260) for i in range(6)]), SR)
+    return str(path)
+
+
+@pytest.fixture
+def model(monkeypatch, tmp_path):
+    """Replace Whisper with a stub; records the calls made to it."""
+    calls = []
+
+    class Stub:
+        def transcribe(self, *args, **kwargs):
+            calls.append(kwargs)
+            return iter(SEGMENTS), SimpleNamespace(
+                language="en", language_probability=1.0, duration=12.0)
+
+    monkeypatch.setattr(app, "get_model", lambda size: Stub())
+    monkeypatch.setattr(app, "_result_cache", app.ResultCache(8))
+    monkeypatch.setattr(app.tempfile, "tempdir", str(tmp_path))
+    return calls
+
+
+def run(wav, fmt="Plain text", diar=False, speakers=0, silence=300, pad=200,
+        lang="", size="tiny"):
+    return list(app.run_transcription(
+        wav, size, list(app.SPEED_PRESETS)[1], lang, fmt, diar, speakers,
+        silence, pad, progress=lambda *a, **k: None))[-1]
+
+
+def speakers_in(result):
+    return {s[2] for s in result}
+
+
+def test_srt_with_speakers_is_still_srt(wav, model):
+    _, path = run(wav, "SRT subtitles", diar=True, speakers=2)
+    blocks = Path(path).read_text(encoding="utf-8").strip().split("\n\n")
+    assert path.endswith(".srt") and len(blocks) == 6
+    number, times, text = blocks[1].split("\n")
+    assert (number, times) == ("2", "00:00:02,000 --> 00:00:04,000")
+    assert text.startswith("SPEAKER_") and text.endswith(": line 1")
+
+
+def test_timestamps_kept_with_speakers(wav, model):
+    text, _ = run(wav, "Timestamped text", diar=True, speakers=2)
+    assert "[2.0s] SPEAKER_" in text
+
+
+def test_srt_numbers_have_no_gaps():
+    srt = app.render_srt([seg(0, 1, "a"), seg(1, 2, " "), seg(2, 3, "b")])
+    assert [b.split("\n")[0] for b in srt.strip().split("\n\n")] == ["1", "2"]
+
+
+def test_speaker_count_is_respected(wav):
+    assert len(speakers_in(app.diarize_mfcc(wav, SEGMENTS, 1))) == 1
+    assert len(speakers_in(app.diarize_mfcc(wav, SEGMENTS, 2))) == 2
+    assert len(speakers_in(app.diarize_mfcc(wav, SEGMENTS, None))) == 2
+
+
+def test_failed_speaker_id_is_reported_and_not_cached(wav, model):
+    text, _ = run(wav, diar=True, speakers=10)
+    assert "Speaker identification failed: 10 speakers requested" in text
+    assert "line 0 line 1" in text
+    run(wav, diar=True, speakers=10)
+    assert len(model) == 2
+
+
+def test_cached_result_survives_temp_cleanup(wav, model):
+    text, path = run(wav)
+    os.remove(path)
+    text2, path2 = run(wav)
+    assert len(model) == 1 and text2 == text
+    assert "line 0" in Path(path2).read_text(encoding="utf-8")
+
+
+def test_cleared_vad_fields_use_defaults(wav, model):
+    run(wav, silence=None, pad=None)
+    assert model[0]["vad_parameters"] == {
+        "min_silence_duration_ms": 300, "speech_pad_ms": 200}
+
+
+def test_errors_do_not_show_a_traceback(wav, model, monkeypatch):
+    def broken(size):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(app, "get_model", broken)
+    assert run(wav) == ("Error: boom", None)
+
+
+def test_language_choices_match_whisper():
+    from faster_whisper.tokenizer import _LANGUAGE_CODES
+    codes = [code for _, code in app.LANGUAGES if code]
+    assert sorted(codes) == sorted(_LANGUAGE_CODES)
+
+
+def test_cantonese_needs_large_v3(wav, model):
+    assert "large-v3" in run(wav, lang="yue")[0] and not model
+
+
+def test_transcribe_button_uses_concurrency_setting():
+    fn = next(f for f in app.demo.fns.values() if f.fn is app.run_transcription)
+    assert fn.concurrency_limit == app.Config.MAX_CONCURRENT
+
+
+@pytest.mark.skipif("GRADIO_ANALYTICS_ENABLED" not in os.environ
+                    or os.environ["GRADIO_ANALYTICS_ENABLED"] == "True",
+                    reason="analytics explicitly enabled")
+def test_analytics_off():
+    assert not app.demo.analytics_enabled
+
+
+def test_cli_diarize_reads_pyannote_4_output(wav, monkeypatch):
+    pytest.importorskip("torch")
+    audio_mod = pytest.importorskip("pyannote.audio")
+    from pyannote.audio.pipelines.speaker_diarization import DiarizeOutput
+    from pyannote.core import Annotation, Segment
+
+    turns = Annotation()
+    turns[Segment(0, 2)] = "SPEAKER_00"
+    turns[Segment(2, 4)] = "SPEAKER_01"
+    real = audio_mod.Pipeline.from_pretrained
+
+    class FakePipeline:
+        def to(self, device):
+            return self
+
+        def __call__(self, audio, num_speakers=None):
+            assert audio["waveform"].shape == (1, SR * 12)
+            assert audio["sample_rate"] == SR and num_speakers == 2
+            return DiarizeOutput(turns, turns)
+
+    def from_pretrained(*args, **kwargs):
+        import inspect
+        inspect.signature(real).bind(*args, **kwargs)  # reject unknown arguments
+        return FakePipeline()
+
+    monkeypatch.setattr(audio_mod.Pipeline, "from_pretrained", from_pretrained)
+    assert cli.diarize(Path(wav), "token", 2) == [
+        (0, 2, "SPEAKER_00"), (2, 4, "SPEAKER_01")]
