@@ -210,3 +210,22 @@ def test_cli_decodes_without_system_ffmpeg(wav, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "")
     out = cli.extract_audio_wav(Path(wav), str(tmp_path))
     assert cli.probe_duration(out) == pytest.approx(12, abs=0.1)
+
+
+def test_cli_keeps_text_written_before_a_crash(wav, tmp_path, monkeypatch):
+    def segments():
+        yield from SEGMENTS[:3]
+        raise RuntimeError("crash")
+
+    stub = SimpleNamespace(transcribe=lambda *a, **k: (
+        segments(), SimpleNamespace(language="en", language_probability=1.0,
+                                    duration=12.0)))
+    monkeypatch.setattr(cli, "get_whisper", lambda size: stub)
+    monkeypatch.setattr(cli, "diarize", lambda *a: [
+        (0, 4, "SPEAKER_00"), (4, 12, "SPEAKER_01")])
+    out = tmp_path / "out.txt"
+    args = SimpleNamespace(mode="fast", model="tiny", language=None, speakers=None)
+    with pytest.raises(RuntimeError):
+        cli.transcribe_with_speakers(Path(wav), args, "token", out)
+    assert out.read_text(encoding="utf-8") == (
+        "SPEAKER_00:\nline 0 line 1\n\nSPEAKER_01:\nline 2")

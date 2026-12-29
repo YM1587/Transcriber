@@ -179,7 +179,8 @@ def assign_speaker(seg_start, seg_end, diarization_segments):
 
 # ─── Core ───────────────────────────────────────────────────────────────────
 
-def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
+def transcribe_with_speakers(input_path: Path, args, hf_token: str,
+                             out_file: Path) -> None:
     """Transcribe + diarize, streaming lines to stdout and to the out file.
 
     Streams so partial results are visible immediately and a mid-run crash
@@ -229,35 +230,33 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
         print(f"   Language: {info.language} ({info.language_probability:.0%})",
               file=sys.stderr)
 
-        # Build output incrementally — write to stdout AND a buffer for the file.
-        lines: list[str] = []
+        # Send each piece of text to stdout and the file as soon as it arrives.
         current_speaker = None
-        current_lines: list[str] = []
         first_seg_t = None
+        with out_file.open("w", encoding="utf-8") as out:
 
-        def flush_speaker():
-            if current_lines and current_speaker is not None:
-                block = f"\n{current_speaker}:\n" + " ".join(current_lines)
-                lines.append(block)
-                # Stream to stdout so the user sees progress.
-                print(block, flush=True)
+            def emit(piece: str) -> None:
+                print(piece, end="", flush=True)
+                out.write(piece)
+                out.flush()
 
-        for seg in segments:
-            if first_seg_t is None:
-                first_seg_t = time.time() - t_trans
-                log_event("first_segment", seconds=round(first_seg_t, 2))
-            text = seg.text.strip()
-            if not text:
-                continue
-            speaker = (assign_speaker(seg.start, seg.end, diar_segments)
-                       if diar_segments and not diar_failed else "SPEAKER_00")
-            if speaker != current_speaker:
-                flush_speaker()
-                current_speaker = speaker
-                current_lines = [text]
-            else:
-                current_lines.append(text)
-        flush_speaker()
+            for seg in segments:
+                if first_seg_t is None:
+                    first_seg_t = time.time() - t_trans
+                    log_event("first_segment", seconds=round(first_seg_t, 2))
+                text = seg.text.strip()
+                if not text:
+                    continue
+                speaker = (assign_speaker(seg.start, seg.end, diar_segments)
+                           if diar_segments and not diar_failed else "SPEAKER_00")
+                if speaker == current_speaker:
+                    emit(f" {text}")
+                else:
+                    gap = "\n\n" if current_speaker is not None else ""
+                    emit(f"{gap}{speaker}:\n{text}")
+                    current_speaker = speaker
+            if current_speaker is not None:
+                emit("\n")
 
         trans_seconds = time.time() - t_trans
         elapsed = time.time() - start
@@ -270,7 +269,6 @@ def transcribe_with_speakers(input_path: Path, args, hf_token: str) -> str:
                   diarization_failed=diar_failed)
         print(f"   Done in {elapsed:.1f}s  "
               f"(speed={info.duration/elapsed:.1f}x real-time)", file=sys.stderr)
-        return "\n".join(lines).strip()
 
 
 def main() -> None:
@@ -304,12 +302,10 @@ def main() -> None:
     if not input_path.exists():
         sys.exit(f"File not found: {input_path}")
 
-    result = transcribe_with_speakers(input_path, args, args.hf_token)
-
     outdir = Path(args.outdir) if args.outdir else input_path.parent
     outdir.mkdir(parents=True, exist_ok=True)
     out_file = outdir / f"{input_path.stem}_speakers.txt"
-    out_file.write_text(result, encoding="utf-8")
+    transcribe_with_speakers(input_path, args, args.hf_token, out_file)
     print(f"   Saved -> {out_file}", file=sys.stderr)
     print("\nAll done.", file=sys.stderr)
     log_event("request_done", total_seconds=round(time.time() - start_global, 2))
