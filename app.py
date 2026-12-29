@@ -259,6 +259,15 @@ def render_srt(segs, diar_segs=()) -> str:
     return "\n".join(lines)
 
 
+def write_transcript(text: str, ext: str) -> str:
+    """Write a transcript to its own temp file and return the path."""
+    fd, path = tempfile.mkstemp(prefix=f"transcript_{int(time.time())}_",
+                                suffix=f".{ext}")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
 def render_with_speakers(segs, diar_segs) -> str:
     """Group consecutive segments by speaker, like the original UI output."""
     lines: List[str] = []
@@ -426,7 +435,11 @@ def run_transcription(
     if cached is not None:
         log_event("cache_hit", key=str(key))
         progress(1.0, desc="Cached result")
-        yield cached[0], cached[1]
+        display, text, path = cached
+        if not os.path.exists(path):  # temp files get cleaned up under us
+            path = write_transcript(text, os.path.splitext(path)[1].lstrip("."))
+            _result_cache.put(key, (display, text, path))
+        yield display, path
         return
 
     # ── Serialize heavy CPU work ──
@@ -559,11 +572,7 @@ def _transcribe_stream(
             transcript_text = render_plain(collected)
 
         ext = "srt" if output_format == "SRT subtitles" else "txt"
-        stable_path = os.path.join(
-            tempfile.gettempdir(), f"transcript_{int(time.time())}.{ext}"
-        )
-        with open(stable_path, "w", encoding="utf-8") as f:
-            f.write(transcript_text)
+        stable_path = write_transcript(transcript_text, ext)
 
         n_spk = len({s[2] for s in diar_segs}) if diar_segs else 0
         summary = (
@@ -577,15 +586,15 @@ def _transcribe_stream(
             summary += (f"\nSpeaker identification failed: {diar_error}. "
                         "Showing the transcript without speaker labels.")
         progress(1.0, desc="Done!")
-        result = (f"{summary}\n\n{transcript_text}", stable_path)
+        display = f"{summary}\n\n{transcript_text}"
 
         # Cache for instant re-runs.
-        if cache_key is not None and not diar_error:
-            _result_cache.put(cache_key, result)
+        if cache_key[0] is not None and not diar_error:
+            _result_cache.put(cache_key, (display, transcript_text, stable_path))
 
         log_event("request_done",
                   total_seconds=round(time.time() - req_t0, 2))
-        yield result
+        yield display, stable_path
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────
