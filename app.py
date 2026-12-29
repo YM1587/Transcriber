@@ -918,6 +918,13 @@ SWITCH_LOOK_JS = """() => {
     localStorage.setItem("transcriber-look", dark ? "dark" : "light");
 }"""
 
+# While it works, the bird sits on a wire and moves along it with the percentage.
+MOVE_BIRD_JS = """(status) => {
+    const wire = document.querySelector("#wire"), done = /(\\d+)%/.exec(status || "");
+    if (done) wire.style.setProperty("--done", done[1] / 100);
+    else if (!/^Working out/.test(status || "")) wire.style.setProperty("--done", 0);
+}"""
+
 with gr.Blocks(title="Chiriku", fill_width=True) as demo:
     gr.HTML(read_asset("scene.html"), elem_id="scene")
     gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Chiriku</h1>
@@ -993,6 +1000,9 @@ with gr.Blocks(title="Chiriku", fill_width=True) as demo:
 
     with gr.Column(elem_id="result"):
         status_text = gr.Markdown("", elem_id="status")
+        gr.HTML(f"""<svg class="line" viewBox="0 0 100 10" preserveAspectRatio="none"
+            aria-hidden="true"><path d="M0 1Q50 13 100 1"/></svg>
+            <div class="perch">{read_asset("bird.svg")}</div>""", elem_id="wire")
         output_text = gr.Textbox(
             label="Your transcript", lines=4, max_lines=24, interactive=False,
             elem_id="transcript", buttons=["copy"],
@@ -1012,6 +1022,7 @@ with gr.Blocks(title="Chiriku", fill_width=True) as demo:
 
     demo.load(fn=None, js=LOAD_LOOK_JS)
     look_btn.click(fn=None, js=SWITCH_LOOK_JS)
+    status_text.change(fn=None, inputs=status_text, js=MOVE_BIRD_JS)
     enable_diarization.change(
         lambda on: gr.update(visible=on), enable_diarization, num_speakers, **quick)
 

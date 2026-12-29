@@ -44,11 +44,18 @@
 #masthead h1 { font-size: 2.125rem; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink); }
 #masthead p { margin: 4px 0 6px; color: var(--soft); font-size: 1rem; }
 .bird { width: 92px; height: 74px; flex: none; margin-bottom: -4px; }
-/* The bird rests, and sings only while a transcription is running, which is
-   when the Cancel button is on the page. */
+/* There is one bird. It rests by the title, and while a transcription is running
+   (when the Cancel button is on the page) it sings on the wire above the text. */
 .bird .song path { opacity: 0; }
 body:has(#stop:not(.hide, .hidden, .hide-container)) .bird .song path { animation: sing 2.4s ease-in-out infinite; }
-body:has(#stop:not(.hide, .hidden, .hide-container)) .bird { animation: bob 1.2s ease-in-out infinite; }
+body:has(#stop:not(.hide, .hidden, .hide-container)) #masthead .bird { visibility: hidden; }
+#wire { --done: 0; position: relative; display: none; height: 74px; padding: 0 !important; overflow: visible !important; }
+body:has(#stop:not(.hide, .hidden, .hide-container)) #wire { display: block; }
+#wire .line { position: absolute; left: 0; bottom: 0; width: 100%; height: 18px; overflow: visible; }
+#wire .line path { fill: none; stroke: var(--soft); stroke-width: 2; vector-effect: non-scaling-stroke; }
+/* The wire sags in the middle, so the bird follows the same curve */
+#wire .perch { position: absolute; left: calc(var(--done) * (100% - 76px)); bottom: calc(14px - 44px * var(--done) * (1 - var(--done))); transition: left .9s ease-in-out, bottom .9s ease-in-out; }
+#wire .bird { display: block; width: 76px; height: 61px; margin: 0; animation: bob 1.2s ease-in-out infinite; }
 body .bird .song path:nth-child(2) { animation-delay: .3s; }
 body .bird .song path:nth-child(3) { animation-delay: .6s; }
 .bird .eye { transform-origin: 64px 42px; animation: blink 5s infinite; }
