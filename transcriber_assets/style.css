@@ -36,7 +36,11 @@
 @keyframes hum { 50% { transform: scaleY(.55); } }
 
 /* The class is doubled to outrank Gradio's own page width */
-.gradio-container.gradio-container main { position: relative; z-index: 1; box-sizing: border-box; width: 100% !important; max-width: 720px !important; margin: 0 auto !important; padding: 12px 20px 60px !important; }
+.gradio-container.gradio-container main { position: relative; z-index: 1; box-sizing: border-box; width: 100% !important; max-width: 720px !important; margin: 0 auto !important; padding: 12px clamp(0px, 100vw - 600px, 20px) 60px !important; }
+/* Side margins shrink on phones. Not in the phone block below, because Gradio
+   rewrites selectors that name its own page there and they stop matching. */
+.gradio-container .main.fillable { padding-inline: clamp(10px, 100vw - 600px, 32px) !important; }
+
 
 /* Header */
 #masthead { padding: 0 !important; overflow: visible !important; }
@@ -100,7 +104,8 @@ body:has(#look:hover) .orb { scale: 1.07; }
 #status { padding: 0 !important; }
 #status:not(:has(p)) { display: none; }
 #status p { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--field); color: var(--ink); font-size: 1rem; }
-#transcript { border: 0 !important; border-radius: 0 !important; background: transparent !important; padding: 0 !important; }
+#result :is(.form, .styler, .block), #transcript * { border-radius: 0 !important; }
+#transcript { border: 0 !important; background: transparent !important; padding: 0 !important; }
 #transcript textarea {
   border: 0 !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important;
   font-size: 1.0625rem; line-height: 30px; color: var(--ink);
@@ -115,13 +120,11 @@ body:has(#look:hover) .orb { scale: 1.07; }
   outline: 3px solid var(--pen) !important; outline-offset: 2px;
 }
 @media (max-width: 560px) {
-  .gradio-container.gradio-container main { padding: 18px 10px 40px !important; }
   #card, #result { padding: 16px; border-radius: 16px; }
   .bird { width: 60px; height: 48px; }
   #masthead .row { gap: 8px; align-items: flex-start; }
   #masthead h1 { font-size: 1.75rem; }
   #look { right: 16px; }
-  .gradio-container .main.fillable { padding: 0 !important; }
   #masthead p { font-size: .9375rem; }
   .reeds i:nth-child(even) { display: none; }
 }
