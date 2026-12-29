@@ -100,10 +100,12 @@ body:has(#look:hover) .orb { scale: 1.07; }
 #status { padding: 0 !important; }
 #status:not(:has(p)) { display: none; }
 #status p { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--field); color: var(--ink); font-size: 1rem; }
-#transcript { border: 0 !important; background: transparent !important; padding: 0 !important; }
+#transcript { border: 0 !important; border-radius: 0 !important; background: transparent !important; padding: 0 !important; }
 #transcript textarea {
-  background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 6px 0 0 !important;
-  font-size: 1.0625rem; line-height: 1.65; color: var(--ink);
+  border: 0 !important; box-shadow: none !important; padding: 0 !important; border-radius: 0 !important;
+  font-size: 1.0625rem; line-height: 30px; color: var(--ink);
+  /* Ruled like a notebook; the lines scroll with the words */
+  background: repeating-linear-gradient(transparent 0 29px, var(--line) 29px 30px) local !important;
 }
 
 #meaning { padding: 0 !important; }
