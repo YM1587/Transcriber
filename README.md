@@ -15,6 +15,8 @@ Get the archive for your computer from [GitHub Releases](https://github.com/YM15
 
 The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If port 7860 is already in use, the app picks the next free port and shows the address in its window. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default `small` model requires a download of roughly 500 MB and enough free disk space for its cache. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x FreeTranscriber/FreeTranscriber`.
 
+Uploaded recordings and finished transcripts are kept in a temporary folder and deleted when the app closes, so download any transcript you want to keep. If the app is forced to close, a later start deletes the leftovers once they are a week old.
+
 ## Developers
 
 Python 3.10 or newer is required. Install the app in a virtual environment and start the web UI:

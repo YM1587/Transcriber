@@ -170,3 +170,22 @@ def test_cli_diarize_reads_pyannote_4_output(wav, monkeypatch):
     monkeypatch.setattr(audio_mod.Pipeline, "from_pretrained", from_pretrained)
     assert cli.diarize(Path(wav), "token", 2) == [
         (0, 2, "SPEAKER_00"), (2, 4, "SPEAKER_01")]
+
+
+def test_files_stay_in_the_session_folder(wav, model):
+    _, path = run(wav)
+    assert Path(path).parent == Path(app.SESSION_DIR)
+
+
+def test_only_stale_session_folders_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(app.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(app.atexit, "register", lambda *a, **k: None)
+    old, recent, other = (tmp_path / n for n in (
+        "free-transcriber-old", "free-transcriber-recent", "something-else"))
+    for folder in (old, recent, other):
+        folder.mkdir()
+    for folder in (old, other):
+        os.utime(folder, (0, 0))
+    created = Path(app.make_session_dir())
+    assert created.is_dir() and recent.is_dir() and other.is_dir()
+    assert not old.exists()

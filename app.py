@@ -19,10 +19,13 @@ Speaker diarization uses librosa MFCCs + sklearn clustering — fully offline.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import logging
 import os
+import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -33,6 +36,34 @@ from typing import List, Optional, Tuple
 
 # Gradio reports usage analytics unless told otherwise; it reads this at import.
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+
+SESSION_PREFIX = "free-transcriber-"
+STALE_SESSION_S = 7 * 24 * 3600
+
+
+def make_session_dir() -> str:
+    """Create a private folder for this run's files, removed when the app exits.
+
+    A crash or forced close skips that cleanup, so folders untouched for a week
+    are removed here. The age limit protects other copies that are running.
+    """
+    root = tempfile.gettempdir()
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        try:
+            if (name.startswith(SESSION_PREFIX)
+                    and time.time() - os.path.getmtime(path) > STALE_SESSION_S):
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+    path = tempfile.mkdtemp(prefix=SESSION_PREFIX)
+    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    return path
+
+
+SESSION_DIR = make_session_dir()
+# Gradio keeps uploads and downloads here; it reads this at import.
+os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 
 import numpy as np
 import gradio as gr
@@ -373,9 +404,10 @@ def render_srt(segs, diar_segs=()) -> str:
 
 
 def write_transcript(text: str, ext: str) -> str:
-    """Write a transcript to its own temp file and return the path."""
+    """Write a transcript to its own file for this session and return the path."""
+    os.makedirs(SESSION_DIR, exist_ok=True)
     fd, path = tempfile.mkstemp(prefix=f"transcript_{int(time.time())}_",
-                                suffix=f".{ext}")
+                                suffix=f".{ext}", dir=SESSION_DIR)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     return path
@@ -818,6 +850,10 @@ with gr.Blocks() as demo:
 
 
 def main():
+    # Exit normally on these, so the session folder is removed.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
     log_event("server_start",
               max_concurrent=Config.MAX_CONCURRENT,
               max_models=Config.MAX_MODELS_IN_CACHE)
