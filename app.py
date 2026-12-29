@@ -200,6 +200,10 @@ LANGUAGES = [
     ("Yoruba", "yo"),
 ]
 
+# Lowest silhouette score at which auto-detect reports more than one speaker.
+# Single voices typically score 0.1-0.3, and two distinct voices 0.25 and up.
+MIN_SPEAKER_SEPARATION = 0.25
+
 DEFAULT_VAD_SILENCE_MS = 300
 DEFAULT_VAD_PAD_MS = 200
 
@@ -445,7 +449,7 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
       - Skips tiny segments (<0.3s)
       - Excludes MFCC 0 to reduce energy/loudness bias
       - Dynamically finds optimal cluster count via Silhouette Coefficient
-      - Gracefully falls back to 1 speaker if Silhouette Score is low (<0.15)
+      - Gracefully falls back to 1 speaker if Silhouette Score is low (<0.25)
     """
     import librosa
     from sklearn.cluster import AgglomerativeClustering
@@ -511,9 +515,9 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
                     best_score = score
                     best_k = k
             
-            # Real-world MFCC embeddings can be noisy, lowering silhouette scores.
-            # A very low threshold safely defaults to 1 speaker only when there's truly no separation.
-            if best_score < 0.04:
+            # Clustering always finds some split, even within one voice, so only
+            # believe a clear one.
+            if best_score < MIN_SPEAKER_SEPARATION:
                 n_clusters = 1
             else:
                 n_clusters = best_k

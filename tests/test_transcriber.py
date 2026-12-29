@@ -229,3 +229,11 @@ def test_cli_keeps_text_written_before_a_crash(wav, tmp_path, monkeypatch):
         cli.transcribe_with_speakers(Path(wav), args, "token", out)
     assert out.read_text(encoding="utf-8") == (
         "SPEAKER_00:\nline 0 line 1\n\nSPEAKER_01:\nline 2")
+
+
+def test_weak_separation_counts_as_one_speaker(wav, monkeypatch):
+    import sklearn.metrics
+    for score, expected in ((0.16, 1), (0.4, 2)):
+        monkeypatch.setattr(sklearn.metrics, "silhouette_score",
+                            lambda X, labels, score=score: score)
+        assert len(speakers_in(app.diarize_mfcc(wav, SEGMENTS, None))) == expected
