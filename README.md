@@ -29,7 +29,7 @@ transcriber-web
 
 The web UI listens on `127.0.0.1:7860` by default. Set `GRADIO_SERVER_NAME=0.0.0.0` only when running in a trusted container or server environment. `TRANSCRIBER_DEVICE=cuda` opts into NVIDIA GPU execution when the required CUDA runtime is installed; CPU `int8` is the default.
 
-Optional CLI speaker diarization uses pyannote and a Hugging Face token:
+Optional CLI speaker diarization uses pyannote and a Hugging Face token. Accept the terms of [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) with the same account first:
 
 ```bash
 pip install '.[cli]'

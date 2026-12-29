@@ -16,8 +16,7 @@ Optimizations vs. original:
 One-time setup:
   1. Create a free account at https://huggingface.co
   2. Accept the pyannote model terms at:
-       https://huggingface.co/pyannote/speaker-diarization-3.1
-       https://huggingface.co/pyannote/segmentation-3.0
+       https://huggingface.co/pyannote/speaker-diarization-community-1
   3. Create a token at https://huggingface.co/settings/tokens (read access is enough)
   4. Pass it with --hf-token YOUR_TOKEN  (or set env var HF_TOKEN)
 
@@ -134,23 +133,34 @@ def get_whisper(model_size: str):
 
 # ─── Diarization ────────────────────────────────────────────────────────────
 
+DIARIZATION_MODEL = "pyannote/speaker-diarization-community-1"
+
+
 def diarize(wav_path: Path, hf_token: str, num_speakers=None):
-    """Run pyannote speaker diarization; return list of (start, end, speaker)."""
+    """Run pyannote (4.x) diarization; return list of (start, end, speaker)."""
     from pyannote.audio import Pipeline
+    import soundfile as sf
     import torch
 
     t0 = time.time()
     log_event("diarize_start")
-    pipeline = Pipeline.from_pretrained(
-        "pyannote/speaker-diarization-3.1", token=hf_token
-    )
+    pipeline = Pipeline.from_pretrained(DIARIZATION_MODEL, token=hf_token)
+    if pipeline is None:
+        raise RuntimeError(
+            f"could not download {DIARIZATION_MODEL}; check your token and accept "
+            f"the model terms at https://huggingface.co/{DIARIZATION_MODEL}")
     pipeline.to(torch.device("cpu"))
 
     kwargs = {}
     if num_speakers:
         kwargs["num_speakers"] = num_speakers
 
-    diarization = pipeline(str(wav_path), **kwargs)
+    # Pass samples rather than a path: path input needs torchcodec plus shared
+    # FFmpeg libraries, and the audio is already decoded.
+    samples, sample_rate = sf.read(str(wav_path), dtype="float32", always_2d=True)
+    audio = {"waveform": torch.from_numpy(samples.T.copy()),
+             "sample_rate": sample_rate}
+    diarization = pipeline(audio, **kwargs).speaker_diarization
     segments = [(turn.start, turn.end, speaker)
                 for turn, _, speaker in diarization.itertracks(yield_label=True)]
     log_event("diarize_done", speakers=len({s[2] for s in segments}),
@@ -288,7 +298,7 @@ def main() -> None:
         sys.exit(
             "A HuggingFace token is required for speaker diarization.\n"
             "1. Create a free account at https://huggingface.co\n"
-            "2. Accept terms at https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+            "2. Accept terms at https://huggingface.co/pyannote/speaker-diarization-community-1\n"
             "3. Get a token at https://huggingface.co/settings/tokens\n"
             "4. Run: python transcribe_diarize.py audio.m4a --hf-token hf_YOUR_TOKEN"
         )
