@@ -68,6 +68,7 @@ SESSION_DIR = make_session_dir()
 os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 
 import numpy as np
+import ctranslate2
 import gradio as gr
 from faster_whisper import WhisperModel
 import imageio_ffmpeg
@@ -226,6 +227,39 @@ def log_event(event: str, **fields) -> None:
     logger.info(json.dumps(rec, ensure_ascii=False))
 
 
+# ─── Model loading ──────────────────────────────────────────────────────────
+
+def load_model(size: str) -> Tuple[WhisperModel, str]:
+    """Load a model on the best working device; return it and the device name.
+
+    TRANSCRIBER_DEVICE: "auto" (default) prefers an NVIDIA card, "cuda" insists
+    on one, and "cpu" never uses it.
+    """
+    wanted = os.environ.get("TRANSCRIBER_DEVICE", "auto").lower()
+    attempts = []
+    if wanted == "cuda" or (wanted == "auto" and ctranslate2.get_cuda_device_count()):
+        attempts += [("cuda", "int8_float16"), ("cuda", "int8")]
+    if wanted != "cuda":
+        attempts.append(("cpu", "int8"))
+
+    for n, (device, compute_type) in enumerate(attempts, 1):
+        try:
+            # Without a worker per allowed job, one model serializes its callers.
+            model = WhisperModel(size, device=device, compute_type=compute_type,
+                                 num_workers=Config.MAX_CONCURRENT)
+            if device == "cuda":
+                # Missing CUDA libraries only show up on first use, so use it now.
+                silence = np.zeros(Config.SR, dtype=np.float32)
+                list(model.transcribe(silence, language="en", beam_size=1)[0])
+            return model, device
+        except (RuntimeError, ValueError) as e:
+            if n == len(attempts):
+                raise
+            log_event("device_unavailable", device=device,
+                      compute_type=compute_type, error=str(e))
+    raise AssertionError("unreachable")
+
+
 # ─── Model cache (thread-safe, LRU) ─────────────────────────────────────────
 
 class ModelCache:
@@ -259,12 +293,9 @@ class ModelCache:
                     return self._models[size]
             t0 = time.time()
             log_event("model_load_start", size=size)
-            device = os.environ.get("TRANSCRIBER_DEVICE", "cpu")
-            compute_type = "int8" if device == "cpu" else "auto"
-            # Without a worker per allowed job, one model serializes its callers.
-            model = WhisperModel(size, device=device, compute_type=compute_type,
-                                 num_workers=Config.MAX_CONCURRENT)
-            log_event("model_load_end", size=size, seconds=round(time.time() - t0, 2))
+            model, device = load_model(size)
+            log_event("model_load_end", size=size, device=device,
+                      seconds=round(time.time() - t0, 2))
             with self._lock:
                 self._models[size] = model
                 self._models.move_to_end(size)

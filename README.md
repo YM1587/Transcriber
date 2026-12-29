@@ -29,7 +29,7 @@ pip install .
 transcriber-web
 ```
 
-The web UI listens on `127.0.0.1:7860` by default. Set `GRADIO_SERVER_NAME=0.0.0.0` only when running in a trusted container or server environment. `TRANSCRIBER_DEVICE=cuda` opts into NVIDIA GPU execution when the required CUDA runtime is installed; CPU `int8` is the default.
+The web UI listens on `127.0.0.1:7860` by default. Set `GRADIO_SERVER_NAME=0.0.0.0` only when running in a trusted container or server environment. An NVIDIA graphics card is used automatically when the CUDA 12 libraries are installed; otherwise the app runs on the processor.
 
 Optional CLI speaker diarization uses pyannote and a Hugging Face token. Accept the terms of [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) with the same account first:
 
@@ -66,7 +66,7 @@ docker run -p 7860:7860 -v whisper-models:/root/.cache/huggingface free-transcri
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TRANSCRIBER_DEVICE` | `cpu` | Set to `cuda` for a configured NVIDIA system. |
+| `TRANSCRIBER_DEVICE` | `auto` | `auto` uses a working NVIDIA card, else the processor. `cpu` or `cuda` forces one. |
 | `TRANSCRIBER_MAX_CONCURRENT` | `1` | Maximum simultaneous transcriptions. |
 | `TRANSCRIBER_MAX_MODELS` | `2` | Number of Whisper models held in memory. |
 | `TRANSCRIBER_MAX_AUDIO_MINUTES` | `180` | Longest accepted audio file. |

@@ -263,3 +263,30 @@ def test_page_styles_load_without_internet():
     css = app.load_css()
     assert css.count("data:font/woff2;base64,") == 2 and "http" not in css
     app.make_theme()
+
+
+def test_falls_back_to_processor_when_the_graphics_card_fails(monkeypatch):
+    tried = []
+
+    class Whisper:
+        def __init__(self, size, device, compute_type, num_workers):
+            tried.append((device, compute_type))
+            self.device = device
+
+        def transcribe(self, *args, **kwargs):
+            raise RuntimeError("Library libcublas.so.12 is not found")
+
+    monkeypatch.setattr(app, "WhisperModel", Whisper)
+    monkeypatch.setattr(app.ctranslate2, "get_cuda_device_count", lambda: 1)
+    monkeypatch.delenv("TRANSCRIBER_DEVICE", raising=False)
+    model, device = app.load_model("tiny")
+    assert device == model.device == "cpu"
+    assert tried == [("cuda", "int8_float16"), ("cuda", "int8"), ("cpu", "int8")]
+
+    monkeypatch.setenv("TRANSCRIBER_DEVICE", "cuda")
+    with pytest.raises(RuntimeError, match="libcublas"):
+        app.load_model("tiny")
+
+    tried.clear()
+    monkeypatch.setenv("TRANSCRIBER_DEVICE", "cpu")
+    assert app.load_model("tiny")[1] == "cpu" and tried == [("cpu", "int8")]
