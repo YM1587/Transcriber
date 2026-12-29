@@ -31,6 +31,9 @@ import subprocess
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
+# Gradio reports usage analytics unless told otherwise; it reads this at import.
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+
 import numpy as np
 import gradio as gr
 from faster_whisper import WhisperModel
