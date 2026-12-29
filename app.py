@@ -1,5 +1,5 @@
 """
-app.py — Free Transcriber Web UI (optimized)
+app.py — Chiriku Web UI (optimized)
 Run:  python app.py  then open  http://localhost:7860
 
 Optimized vs. the original in:
@@ -918,9 +918,9 @@ SWITCH_LOOK_JS = """() => {
     localStorage.setItem("transcriber-look", dark ? "dark" : "light");
 }"""
 
-with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
+with gr.Blocks(title="Chiriku", fill_width=True) as demo:
     gr.HTML(read_asset("scene.html"), elem_id="scene")
-    gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Free Transcriber</h1>
+    gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Chiriku</h1>
         <p>Turns recordings into text, privately on your computer.</p>
         </div></div>""", elem_id="masthead")
     look_btn = gr.Button("\N{LAST QUARTER MOON}", elem_id="look", size="sm")
@@ -1001,6 +1001,9 @@ with gr.Blocks(title="Free Transcriber", fill_width=True) as demo:
         download_file = gr.DownloadButton(
             "Download transcript", interactive=False, elem_id="save",
         )
+
+    gr.HTML("<p>Chiriku is Swahili for a finch, and for someone who talks a lot. "
+            "This one listens, and writes it down.</p>", elem_id="meaning")
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,

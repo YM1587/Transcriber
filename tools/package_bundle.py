@@ -11,7 +11,7 @@ import sys
 if len(sys.argv) != 2:
     raise SystemExit("Usage: python tools/package_bundle.py <OS-architecture>")
 
-bundle = Path("dist/FreeTranscriber")
+bundle = Path("dist/Chiriku")
 if not bundle.is_dir():
     raise SystemExit(f"Missing bundle: {bundle}")
 
@@ -50,13 +50,13 @@ ffmpeg_license = subprocess.run([ffmpeg, "-L"], capture_output=True, text=True,
     "https://ffmpeg.org/download.html\n", encoding="utf-8")
 
 if sys.platform == "darwin":
-    launcher = bundle / "Start Free Transcriber.command"
-    launcher.write_text('#!/bin/bash\ncd "$(dirname "$0")"\nexec ./FreeTranscriber\n',
+    launcher = bundle / "Start Chiriku.command"
+    launcher.write_text('#!/bin/bash\ncd "$(dirname "$0")"\nexec ./Chiriku\n',
                         encoding="utf-8")
     launcher.chmod(0o755)
 
 format_name = "zip" if sys.platform == "win32" else "gztar"
-archive = shutil.make_archive(str(release / f"FreeTranscriber-{sys.argv[1]}"),
+archive = shutil.make_archive(str(release / f"Chiriku-{sys.argv[1]}"),
                               format_name, root_dir="dist", base_dir=bundle.name)
 print(archive)
 archive_path = Path(archive)

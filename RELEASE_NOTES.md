@@ -1,15 +1,15 @@
-Free Transcriber runs on your own computer and opens a local browser interface.
+Chiriku runs on your own computer and opens a local browser interface.
 
 Download the archive for your computer from **Assets** below:
 
 | Computer | Download |
 | --- | --- |
-| Windows x64 | `FreeTranscriber-Windows-x64.zip` |
-| Linux x64 | `FreeTranscriber-Linux-x64.tar.gz` |
-| Intel Mac | `FreeTranscriber-macOS-Intel.tar.gz` |
-| Apple Silicon Mac | `FreeTranscriber-macOS-Apple-Silicon.tar.gz` |
+| Windows x64 | `Chiriku-Windows-x64.zip` |
+| Linux x64 | `Chiriku-Linux-x64.tar.gz` |
+| Intel Mac | `Chiriku-macOS-Intel.tar.gz` |
+| Apple Silicon Mac | `Chiriku-macOS-Apple-Silicon.tar.gz` |
 
-Extract the entire archive. On Windows, open `FreeTranscriber.exe`. On Mac, open `Start Free Transcriber.command`. On Linux, run `./FreeTranscriber/FreeTranscriber` from the folder where you extracted the archive. Keep the terminal open while transcribing. Your browser should open at http://127.0.0.1:7860, or at the next free port if that one is in use; the app window shows the address.
+Extract the entire archive. On Windows, open `Chiriku.exe`. On Mac, open `Start Chiriku.command`. On Linux, run `./Chiriku/Chiriku` from the folder where you extracted the archive. Keep the terminal open while transcribing. Your browser should open at http://127.0.0.1:7860, or at the next free port if that one is in use; the app window shows the address.
 
 Python and FFmpeg are included. No NVIDIA GPU is needed. The first use of each speech model needs internet access to download its weights; subsequent runs can work offline. The default `small` model downloads roughly 500 MB. Your audio is processed on your computer.
 

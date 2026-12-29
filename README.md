@@ -1,4 +1,6 @@
-# Free Transcriber
+# Chiriku
+
+Chiriku is Swahili for a finch, and for someone who talks a lot. This one listens, and writes it down.
 
 Transcribe audio or video on your computer using Whisper. The desktop app opens a local browser page, streams partial text, exports plain text or subtitles, and can estimate speaker labels. Audio stays on your computer. The first use of each Whisper model downloads its weights; later runs can work offline.
 
@@ -8,12 +10,12 @@ Get the archive for your computer from [GitHub Releases](https://github.com/YM15
 
 | Computer | Download | Start |
 | --- | --- | --- |
-| Windows x64 | `FreeTranscriber-Windows-x64.zip` | Double click `FreeTranscriber.exe` inside the extracted folder. |
-| Linux x64 | `FreeTranscriber-Linux-x64.tar.gz` | Extract, then run `./FreeTranscriber/FreeTranscriber` in a terminal. |
-| Mac with Intel chip | `FreeTranscriber-macOS-Intel.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
-| Mac with Apple Silicon | `FreeTranscriber-macOS-Apple-Silicon.tar.gz` | Extract, then double click `Start Free Transcriber.command`. |
+| Windows x64 | `Chiriku-Windows-x64.zip` | Double click `Chiriku.exe` inside the extracted folder. |
+| Linux x64 | `Chiriku-Linux-x64.tar.gz` | Extract, then run `./Chiriku/Chiriku` in a terminal. |
+| Mac with Intel chip | `Chiriku-macOS-Intel.tar.gz` | Extract, then double click `Start Chiriku.command`. |
+| Mac with Apple Silicon | `Chiriku-macOS-Apple-Silicon.tar.gz` | Extract, then double click `Start Chiriku.command`. |
 
-The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If port 7860 is already in use, the app picks the next free port and shows the address in its window. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default model (Whisper large-v3-turbo) requires a download of roughly 1.6 GB and enough free disk space for its cache. Smaller models are offered for older computers. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x FreeTranscriber/FreeTranscriber`.
+The app opens `http://127.0.0.1:7860` in your browser. Keep the app window or terminal open while you use it. If port 7860 is already in use, the app picks the next free port and shows the address in its window. If the browser does not open, visit that address manually. The archive includes Python libraries and FFmpeg, so neither needs a separate installation. The default model (Whisper large-v3-turbo) requires a download of roughly 1.6 GB and enough free disk space for its cache. Smaller models are offered for older computers. CPU transcription can take a while for long files. These archives are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask you to approve opening them. On macOS, use **Open Anyway** in Privacy & Security after attempting to launch. On Linux, if execution permission is lost during extraction, run `chmod +x Chiriku/Chiriku`.
 
 Uploaded recordings and finished transcripts are kept in a temporary folder and deleted when the app closes, so download any transcript you want to keep. If the app is forced to close, a later start deletes the leftovers once they are a week old.
 

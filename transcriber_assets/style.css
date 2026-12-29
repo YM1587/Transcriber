@@ -30,7 +30,7 @@
 /* Header */
 #masthead { padding: 0 !important; overflow: visible !important; }
 #masthead .row { display: flex; align-items: flex-end; gap: 14px; padding-right: 52px; }
-#masthead h1 { font-size: 1.75rem; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink); }
+#masthead h1 { font-size: 2.125rem; font-weight: 700; line-height: 1.15; margin: 0; color: var(--ink); }
 #masthead p { margin: 4px 0 6px; color: var(--soft); font-size: 1rem; }
 .bird { width: 92px; height: 74px; flex: none; margin-bottom: -4px; }
 /* The bird rests, and sings only while a transcription is running, which is
@@ -75,6 +75,9 @@ body .bird .song path:nth-child(3) { animation-delay: .6s; }
   font-size: 1.0625rem; line-height: 1.65; color: var(--ink);
 }
 
+#meaning { padding: 0 !important; }
+#meaning p { margin: 6px 0 0; text-align: center; font-size: .9375rem; color: var(--ink); }
+
 .gradio-container :is(button, input, textarea, a, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--pen) !important; outline-offset: 2px;
 }
@@ -83,7 +86,7 @@ body .bird .song path:nth-child(3) { animation-delay: .6s; }
   #card, #result { padding: 16px; border-radius: 16px; }
   .bird { width: 60px; height: 48px; }
   #masthead .row { gap: 8px; }
-  #masthead h1 { font-size: 1.375rem; }
+  #masthead h1 { font-size: 1.75rem; }
   #look { right: 10px; }
   #masthead p { font-size: .9375rem; }
   .reeds i:nth-child(even) { display: none; }
