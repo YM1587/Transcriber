@@ -166,6 +166,9 @@ LANGUAGES = [
     ("Yoruba", "yo"),
 ]
 
+DEFAULT_VAD_SILENCE_MS = 300
+DEFAULT_VAD_PAD_MS = 200
+
 # ─── Logging / observability ────────────────────────────────────────────────
 
 logger = logging.getLogger("transcriber")
@@ -530,6 +533,11 @@ def run_transcription(
     if lang == "yue" and model_size != "large-v3":
         yield "Cantonese needs the large-v3 model. Pick it under Model size.", None
         return
+    # A cleared number field arrives as None.
+    if vad_silence_ms is None:
+        vad_silence_ms = DEFAULT_VAD_SILENCE_MS
+    if vad_pad_ms is None:
+        vad_pad_ms = DEFAULT_VAD_PAD_MS
     preset = SPEED_PRESETS[speed_label]
     n_spk_req = int(num_speakers) if num_speakers and int(num_speakers) > 0 else None
     req_t0 = time.time()
@@ -770,12 +778,12 @@ with gr.Blocks() as demo:
 
     with gr.Accordion("Advanced (VAD / performance)", open=False):
         vad_silence_ms = gr.Number(
-            label="Min silence to split (ms)", value=300,
+            label="Min silence to split (ms)", value=DEFAULT_VAD_SILENCE_MS,
             minimum=50, maximum=2000, precision=0,
             info="Lower = more, shorter segments. Higher = fewer, longer ones.",
         )
         vad_pad_ms = gr.Number(
-            label="Speech padding (ms)", value=200,
+            label="Speech padding (ms)", value=DEFAULT_VAD_PAD_MS,
             minimum=0, maximum=500, precision=0,
             info="Audio kept around each speech segment to avoid clipping.",
         )
