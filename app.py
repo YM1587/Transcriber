@@ -570,9 +570,9 @@ def run_transcription(
             ):
                 yield partial
         except Exception as e:
-            import traceback
             log_event("request_error", error=str(e))
-            yield f"Error: {e}\n\n{traceback.format_exc()}", None
+            logger.exception("transcription failed")
+            yield f"Error: {e}", None
 
 
 def _transcribe_stream(
