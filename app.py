@@ -111,7 +111,9 @@ class ModelCache:
             log_event("model_load_start", size=size)
             device = os.environ.get("TRANSCRIBER_DEVICE", "cpu")
             compute_type = "int8" if device == "cpu" else "auto"
-            model = WhisperModel(size, device=device, compute_type=compute_type)
+            # Without a worker per allowed job, one model serializes its callers.
+            model = WhisperModel(size, device=device, compute_type=compute_type,
+                                 num_workers=Config.MAX_CONCURRENT)
             log_event("model_load_end", size=size, seconds=round(time.time() - t0, 2))
             with self._lock:
                 self._models[size] = model
@@ -686,6 +688,7 @@ with gr.Blocks() as demo:
         fn=run_transcription,
         inputs=inputs,
         outputs=[output_text, download_file],
+        concurrency_limit=Config.MAX_CONCURRENT,
     )
     cancel_btn.click(fn=None, cancels=[run_event])
 
