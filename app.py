@@ -778,8 +778,10 @@ with gr.Blocks() as demo:
         with gr.Column(scale=3):
             audio_input = gr.File(
                 label="Audio or Video File",
-                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg",
-                            ".mp4", ".mkv", ".mov", ".avi", ".webm"],
+                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
+                            ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
+                            ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
+                            ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
             )
         with gr.Column(scale=2):
             model_size = gr.Dropdown(
