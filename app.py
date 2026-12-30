@@ -1,5 +1,5 @@
 """
-app.py — Free Transcriber Web UI (optimized)
+app.py — Chiriku Web UI (optimized)
 Run:  python app.py  then open  http://localhost:7860
 
 Optimized vs. the original in:
@@ -20,6 +20,7 @@ Speaker diarization uses librosa MFCCs + sklearn clustering — fully offline.
 from __future__ import annotations
 
 import atexit
+import base64
 import hashlib
 import json
 import logging
@@ -32,6 +33,7 @@ import threading
 import time
 import subprocess
 from collections import OrderedDict
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 # Gradio reports usage analytics unless told otherwise; it reads this at import.
@@ -66,10 +68,16 @@ SESSION_DIR = make_session_dir()
 os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 
 import numpy as np
+import ctranslate2
 import gradio as gr
-from faster_whisper import WhisperModel
+import httpx
+from faster_whisper import WhisperModel, download_model
 import imageio_ffmpeg
 import soundfile as sf
+
+import swahili
+
+ASSETS = Path(__file__).resolve().parent / "transcriber_assets"
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -95,6 +103,18 @@ SPEED_PRESETS = {
     "turbo    (quickest, minor accuracy drop)": dict(beam_size=1, best_of=1),
 }
 
+# Speech models offered in the UI: name -> (label, download size).
+MODELS = {
+    "large-v3-turbo": ("Recommended", "1.6 GB"),
+    "swahili": ("Swahili only", "1.6 GB"),
+    "large-v3": ("Largest and slowest", "3 GB"),
+    "small": ("Small, for older computers", "500 MB"),
+    "base": ("Very small, for rough drafts", "150 MB"),
+    "tiny": ("Smallest, least accurate", "80 MB"),
+}
+DEFAULT_MODEL = "large-v3-turbo"
+CANTONESE_MODELS = ("large-v3-turbo", "large-v3")
+
 # Language names offered in the UI -> codes accepted by Whisper.
 LANGUAGES = [
     ("Auto-detect", ""),
@@ -113,7 +133,7 @@ LANGUAGES = [
     ("Breton", "br"),
     ("Bulgarian", "bg"),
     ("Burmese", "my"),
-    ("Cantonese (large-v3 only)", "yue"),
+    ("Cantonese", "yue"),
     ("Catalan", "ca"),
     ("Chinese", "zh"),
     ("Croatian", "hr"),
@@ -222,6 +242,54 @@ def log_event(event: str, **fields) -> None:
     logger.info(json.dumps(rec, ensure_ascii=False))
 
 
+# ─── Model loading ──────────────────────────────────────────────────────────
+
+def is_downloaded(size: str) -> bool:
+    """Whether a model is already on this computer."""
+    if size == "swahili":
+        return swahili.is_downloaded()
+    try:
+        download_model(size, local_files_only=True)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def load_model(size: str) -> Tuple[WhisperModel, str]:
+    """Load a model on the best working device; return it and the device name.
+
+    TRANSCRIBER_DEVICE: "auto" (default) prefers an NVIDIA card, "cuda" insists
+    on one, and "cpu" never uses it.
+    """
+    wanted = os.environ.get("TRANSCRIBER_DEVICE", "auto").lower()
+    attempts = []
+    if wanted == "cuda" or (wanted == "auto" and ctranslate2.get_cuda_device_count()):
+        attempts += [("cuda", "int8_float16"), ("cuda", "int8")]
+    if wanted != "cuda":
+        attempts.append(("cpu", "int8"))
+
+    for n, (device, compute_type) in enumerate(attempts, 1):
+        try:
+            # Without a worker per allowed job, one model serializes its callers.
+            source = str(swahili.FOLDER) if size == "swahili" else size
+            model = WhisperModel(source, device=device, compute_type=compute_type,
+                                 num_workers=Config.MAX_CONCURRENT)
+            if device == "cuda":
+                # Missing CUDA libraries only show up on first use, so use it now.
+                silence = np.zeros(Config.SR, dtype=np.float32)
+                list(model.transcribe(silence, language="en", beam_size=1,
+                                      max_new_tokens=1)[0])
+            if size == "swahili":
+                model = swahili.SwahiliModel(model)
+            return model, device
+        except (RuntimeError, ValueError) as e:
+            if n == len(attempts):
+                raise
+            log_event("device_unavailable", device=device,
+                      compute_type=compute_type, error=str(e))
+    raise AssertionError("unreachable")
+
+
 # ─── Model cache (thread-safe, LRU) ─────────────────────────────────────────
 
 class ModelCache:
@@ -255,12 +323,9 @@ class ModelCache:
                     return self._models[size]
             t0 = time.time()
             log_event("model_load_start", size=size)
-            device = os.environ.get("TRANSCRIBER_DEVICE", "cpu")
-            compute_type = "int8" if device == "cpu" else "auto"
-            # Without a worker per allowed job, one model serializes its callers.
-            model = WhisperModel(size, device=device, compute_type=compute_type,
-                                 num_workers=Config.MAX_CONCURRENT)
-            log_event("model_load_end", size=size, seconds=round(time.time() - t0, 2))
+            model, device = load_model(size)
+            log_event("model_load_end", size=size, device=device,
+                      seconds=round(time.time() - t0, 2))
             with self._lock:
                 self._models[size] = model
                 self._models.move_to_end(size)
@@ -312,14 +377,6 @@ def file_hash(path: str) -> Optional[str]:
         return h.hexdigest()[:16]
     except OSError:
         return None
-
-
-# ─── Concurrency limiter ────────────────────────────────────────────────────
-
-# faster-whisper on CPU is CPU-bound and saturates all cores. Allowing N>1
-# concurrent runs causes context-switch/cache thrash and slows *both* users.
-# Serialize heavy work; cheap requests (cache hits) skip the semaphore.
-_inference_sem = threading.Semaphore(Config.MAX_CONCURRENT)
 
 
 # ─── Audio I/O ──────────────────────────────────────────────────────────────
@@ -439,6 +496,29 @@ def render_with_speakers(segs, diar_segs) -> str:
     return "\n".join(lines).strip()
 
 
+def describe_duration(seconds: float) -> str:
+    seconds = max(1, round(seconds))
+    if seconds < 90:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    return f"{seconds / 60:.0f} minutes"
+
+
+def describe_result(info, requested_language, diar_segs, seconds) -> str:
+    """One plain sentence or two about a finished transcription."""
+    language = {code: name for name, code in LANGUAGES}.get(info.language,
+                                                            info.language)
+    parts = [language]
+    speakers = len({s[2] for s in diar_segs})
+    if speakers:
+        parts.append(f"{speakers} speaker{'s' if speakers != 1 else ''}")
+    parts.append(f"{describe_duration(info.duration)} of audio")
+    text = f"Done in {describe_duration(seconds)}: {', '.join(parts)}."
+    if not requested_language and info.language_probability < 0.6:
+        text += (f" {language} is a guess. If it is wrong, choose the language "
+                 "and try again.")
+    return text
+
+
 # ─── Diarization ────────────────────────────────────────────────────────────
 
 def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = None):
@@ -538,6 +618,14 @@ def diarize_mfcc(wav_path: str, whisper_segments, num_speakers: Optional[int] = 
             for seg, label in zip(valid_segs, labels)]
 
 
+def name_speakers(diar_segs):
+    """Replace SPEAKER_nn with Speaker 1, 2, ... in order of first appearance."""
+    names: dict = {}
+    for _, _, label in sorted(diar_segs, key=lambda s: s[0]):
+        names.setdefault(label, f"Speaker {len(names) + 1}")
+    return [(start, end, names[label]) for start, end, label in diar_segs]
+
+
 def assign_speaker(seg_start: float, seg_end: float, diar_segs) -> str:
     """Speaker with the most overlap with the segment, else the nearest one."""
     if not diar_segs:
@@ -564,19 +652,28 @@ def run_transcription(
     audio_file, model_size, speed_label, language,
     output_format, enable_diarization, num_speakers,
     vad_silence_ms, vad_pad_ms, names="",
-    progress=gr.Progress(),
 ):
-    """Streaming generator: yields partial transcript as segments arrive,
-    then the final formatted transcript + download path at the end.
+    """Streaming generator of (status message, transcript, file path).
+
+    The transcript grows as segments arrive; the path is only set at the end.
     """
     if audio_file is None:
-        yield "Please upload an audio or video file.", None
+        yield "Add a recording first.", "", None
         return
 
     lang = (language or "").strip().lower() or None
-    if lang == "yue" and model_size != "large-v3":
-        yield "Cantonese needs the large-v3 model. Pick it under Model size.", None
+    if lang == "yue" and model_size not in CANTONESE_MODELS:
+        yield ("Cantonese needs a larger model. Under Speech model, choose "
+               f"{MODELS[DEFAULT_MODEL][0]}."), "", None
         return
+    if lang == "sw" and model_size == DEFAULT_MODEL:
+        model_size = "swahili"
+    elif model_size == "swahili" and lang not in (None, "sw"):
+        yield ("The Swahili model only knows Swahili. Under Speech model, choose "
+               f"{MODELS[DEFAULT_MODEL][0]}."), "", None
+        return
+    if model_size == "swahili":
+        lang = "sw"
     # A cleared number field arrives as None.
     if vad_silence_ms is None:
         vad_silence_ms = DEFAULT_VAD_SILENCE_MS
@@ -590,7 +687,7 @@ def run_transcription(
               language=lang, format=output_format, diar=enable_diarization,
               n_speakers=n_spk_req)
 
-    # ── Cache hit short-circuit (skips the CPU semaphore) ──
+    # ── Cache hit short-circuit ──
     fhash = file_hash(audio_file)
     key = _build_cache_key(fhash, model_size, speed_label, lang, output_format,
                            enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
@@ -598,56 +695,76 @@ def run_transcription(
     cached = _result_cache.get(key) if fhash else None
     if cached is not None:
         log_event("cache_hit", key=str(key))
-        progress(1.0, desc="Cached result")
-        display, text, path = cached
+        status, text, path = cached
         if not os.path.exists(path):  # temp files get cleaned up under us
             path = write_transcript(text, os.path.splitext(path)[1].lstrip("."))
-            _result_cache.put(key, (display, text, path))
-        yield display, path
+            _result_cache.put(key, (status, text, path))
+        yield status, text, path
         return
 
-    # ── Serialize heavy CPU work ──
-    with _inference_sem:
-        try:
-            for partial in _transcribe_stream(
-                audio_file, model_size, preset, lang, output_format,
-                enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-                names, progress, req_t0, key,
-            ):
-                yield partial
-        except Exception as e:
-            log_event("request_error", error=str(e))
-            logger.exception("transcription failed")
-            yield f"Error: {e}", None
+    # The queue's concurrency_limit decides how many of these run at once. Do not
+    # hold a lock here: a cancelled job may never get to release it.
+    try:
+        yield from _transcribe_stream(
+            audio_file, model_size, preset, lang, output_format,
+            enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
+            names, req_t0, key,
+        )
+    except Exception as e:
+        log_event("request_error", error=str(e))
+        logger.exception("transcription failed")
+        yield f"Error: {e}", "", None
 
 
 def _transcribe_stream(
     audio_file, model_size, preset, lang, output_format,
     enable_diarization, n_spk_req, vad_silence_ms, vad_pad_ms,
-    names, progress, req_t0, cache_key,
+    names, req_t0, cache_key,
 ):
-    with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(SESSION_DIR, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=SESSION_DIR) as tmp:
         wav_path = os.path.join(tmp, "audio.wav")
 
         # 1) Single shared WAV extraction (fixes the double-decode bug).
-        progress(0.06, desc="Extracting audio…")
+        yield "Reading the recording…", "", None
         try:
             extract_wav(audio_file, wav_path)
         except Exception as e:
-            yield f"Audio extraction failed: {e}", None
+            yield f"This file could not be read as audio: {e}", "", None
             return
 
         duration = probe_duration(wav_path)
         if duration and duration > Config.MAX_AUDIO_MINUTES * 60:
             yield (f"File too long ({duration/60:.0f} min > "
-                   f"{Config.MAX_AUDIO_MINUTES} min limit). Split it first."), None
+                   f"{Config.MAX_AUDIO_MINUTES} min limit). Split it first."), "", None
             return
 
         # 2) Load model (cached) and start transcription.
-        progress(0.10, desc="Loading Whisper model…")
+        model_note = ""
+        if model_size == "swahili" and not is_downloaded(model_size):
+            message = "Downloading the Swahili speech model (1.6 GB, only once)…"
+            yield message, "", None
+            try:
+                shown = -1
+                for share in swahili.download():
+                    if int(share * 100) > shown:
+                        shown = int(share * 100)
+                        yield f"{message} {shown}%", "", None
+            except (OSError, httpx.HTTPError) as e:
+                log_event("swahili_download_failed", error=str(e))
+                model_size = DEFAULT_MODEL
+                model_note = (" The Swahili model could not be downloaded, so the "
+                              "general one was used. It makes more mistakes in Swahili.")
+        if is_downloaded(model_size):
+            yield "Getting the speech model ready…", "", None
+        else:
+            size = MODELS[model_size][1] if model_size in MODELS else "large"
+            yield (f"Downloading the speech model ({size}). This happens once and "
+                   "can take several minutes on a slow connection. Transcription "
+                   "starts by itself when it finishes."), "", None
         model = get_model(model_size)
 
-        progress(0.15, desc="Transcribing…")
+        yield "Listening…", "", None
         t_trans_start = time.time()
         segments, info = model.transcribe(
             wav_path,
@@ -689,12 +806,8 @@ def _transcribe_stream(
             now = time.time()
             throttle = now - last_yield >= Config.STREAM_YIELD_INTERVAL_S
             if throttle or len(collected) == 1:
-                progress(
-                    min(0.92, 0.15 + 0.77 * (seg.end / duration if duration else 0)),
-                    desc=(f"Transcribing… {seg.end/60:.1f}/{duration/60:.1f} min"
-                          if duration else "Transcribing…"),
-                )
-                yield "\n".join(preview_lines), None
+                done = f" {min(99, 100 * seg.end / duration):.0f}%" if duration else ""
+                yield f"Writing down what is said…{done}", "\n".join(preview_lines), None
                 last_yield = now
 
         trans_seconds = time.time() - t_trans_start
@@ -707,19 +820,20 @@ def _transcribe_stream(
                   first_segment_s=round(t_first, 2) if t_first else None)
 
         if not collected:
-            yield "No speech detected.", None
+            yield "No speech was found in this recording.", "", None
             return
 
         # 4) Optional diarization (failure -> fall back to plain, never lose work).
         diar_segs = []
         diar_error = None
         if enable_diarization:
-            progress(0.94, desc="Detecting speakers…")
+            yield "Working out who is speaking…", "\n".join(preview_lines), None
             try:
                 diar_segs = diarize_mfcc(wav_path, collected, n_spk_req)
                 log_event("diarization_done",
                           speakers=len({s[2] for s in diar_segs}),
                           seconds=round(time.time() - t_trans_start - trans_seconds, 2))
+                diar_segs = name_speakers(diar_segs)
                 if not diar_segs:
                     diar_error = "every speech segment was too short to analyse"
             except Exception as e:
@@ -739,134 +853,252 @@ def _transcribe_stream(
         ext = "srt" if output_format == "SRT subtitles" else "txt"
         stable_path = write_transcript(transcript_text, ext)
 
-        n_spk = len({s[2] for s in diar_segs}) if diar_segs else 0
-        summary = (
-            f"Language: {info.language.upper()} "
-            f"({info.language_probability:.0%}) | "
-            f"Audio: {info.duration/60:.1f} min"
-            + (f" | {n_spk} speakers" if n_spk else "")
-            + f" | {trans_seconds:.1f}s ({info.duration/trans_seconds:.1f}x)"
-        )
+        status = describe_result(info, lang, diar_segs, time.time() - req_t0)
         if diar_error:
-            summary += (f"\nSpeaker identification failed: {diar_error}. "
-                        "Showing the transcript without speaker labels.")
-        progress(1.0, desc="Done!")
-        display = f"{summary}\n\n{transcript_text}"
+            status += (f" Speaker identification failed: {diar_error}. "
+                       "Showing the transcript without speaker labels.")
+        status += model_note
 
         # Cache for instant re-runs.
-        if cache_key[0] is not None and not diar_error:
-            _result_cache.put(cache_key, (display, transcript_text, stable_path))
+        if cache_key[0] is not None and not diar_error and not model_note:
+            _result_cache.put(cache_key, (status, transcript_text, stable_path))
 
         log_event("request_done",
                   total_seconds=round(time.time() - req_t0, 2))
-        yield display, stable_path
+        yield status, transcript_text, stable_path
 
 
 # ── UI ───────────────────────────────────────────────────────────────────────
 
-css = """
-.gradio-container { max-width: 860px !important; margin: 0 auto; }
-#title  { text-align: center; padding: 24px 0 4px; }
-#sub    { text-align: center; color: #64748b; margin-bottom: 20px; font-size:.95rem; }
-#run-btn { background: #1e293b !important; border: none !important; }
-#run-btn:hover { background: #334155 !important; }
-"""
+def load_css() -> str:
+    """Page styles with the font built in, so nothing is fetched online."""
+    faces = ""
+    for name, characters in (
+        ("font-latin-ext", "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, "
+                           "U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF"),
+        ("font-latin", "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, "
+                       "U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122"),
+    ):
+        data = base64.b64encode((ASSETS / f"{name}.woff2").read_bytes()).decode()
+        faces += ("@font-face { font-family: 'Atkinson Hyperlegible Next'; "
+                  "font-weight: 200 800; font-display: swap; "
+                  f"src: url(data:font/woff2;base64,{data}) format('woff2'); "
+                  f"unicode-range: {characters}; }}\n")
+    return faces + read_asset("style.css")
 
-theme = gr.themes.Base(
-    primary_hue="slate", neutral_hue="slate",
-    font=["Arial", "sans-serif"],
-)
 
-with gr.Blocks() as demo:
-    gr.HTML('<h1 id="title">Free Transcriber</h1>')
-    gr.HTML('<p id="sub">Powered by OpenAI Whisper · runs 100% on your machine · '
-            'no subscriptions · live partial results</p>')
+def make_theme():
+    """Point Gradio's own colours at the variables in style.css."""
+    both = dict(
+        body_background_fill="var(--sky-low)", body_text_color="var(--ink)",
+        body_text_color_subdued="var(--soft)",
+        background_fill_primary="var(--sheet)", background_fill_secondary="var(--field)",
+        border_color_primary="var(--line)", border_color_accent="var(--pen)",
+        color_accent_soft="var(--field)",
+        block_background_fill="var(--sheet)", block_border_color="var(--line)",
+        block_title_text_color="var(--ink)", block_label_text_color="var(--ink)",
+        block_label_background_fill="var(--sheet)", block_info_text_color="var(--soft)",
+        input_background_fill="var(--field)", input_border_color="var(--line)",
+        input_border_color_focus="var(--pen)", input_placeholder_color="var(--soft)",
+        checkbox_background_color="var(--sheet)", checkbox_border_color="var(--soft)",
+        checkbox_background_color_selected="var(--pen)",
+        checkbox_border_color_selected="var(--pen)",
+        checkbox_label_background_fill="var(--field)",
+        checkbox_label_background_fill_selected="var(--field)",
+        checkbox_label_text_color="var(--ink)",
+        checkbox_label_text_color_selected="var(--ink)",
+        checkbox_label_border_color="var(--line)",
+        checkbox_label_border_color_selected="var(--pen)",
+        button_primary_background_fill="var(--pen)",
+        button_primary_background_fill_hover="var(--pen-deep)",
+        button_primary_text_color="var(--on-pen)",
+        button_primary_border_color="var(--pen)",
+        button_secondary_background_fill="var(--sheet)",
+        button_secondary_background_fill_hover="var(--field)",
+        button_secondary_text_color="var(--ink)",
+        button_secondary_border_color="var(--line)",
+        button_cancel_background_fill="var(--sheet)",
+        button_cancel_background_fill_hover="var(--field)",
+        button_cancel_text_color="var(--stop)",
+        button_cancel_border_color="var(--line)",
+    )
+    return gr.themes.Base(
+        font=["Atkinson Hyperlegible Next", "system-ui", "sans-serif"],
+    ).set(
+        **both, **{f"{name}_dark": value for name, value in both.items()},
+        block_title_text_weight="650", block_radius="10px", input_radius="8px",
+        block_border_width="1px", input_border_width="1px",
+        checkbox_label_border_width="1px", button_border_width="1px",
+    )
 
-    with gr.Row():
-        with gr.Column(scale=3):
-            audio_input = gr.File(
-                label="Audio or Video File",
-                file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
-                            ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
-                            ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
-                            ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
+
+def read_asset(name: str) -> str:
+    return (ASSETS / name).read_text(encoding="utf-8")
+
+
+def step_title(number: int, text: str):
+    gr.HTML(f"<h2><b>{number}</b>{text}</h2>", elem_classes="step")
+
+
+# Gradio follows the computer's light or dark setting. This page is light unless
+# the person presses the sun, and it remembers their choice.
+LOAD_LOOK_JS = """() => {
+    const dark = localStorage.getItem("transcriber-look") === "dark";
+    for (const e of [document.documentElement, document.body]) e.classList.remove("dark");
+    document.body.classList.toggle("dark", dark);
+    // Lets the page's colours fade into each other instead of jumping.
+    const colours = ["--sheet", "--ink", "--soft", "--line", "--field", "--pen",
+                     "--pen-deep", "--on-pen", "--stop"];
+    for (const name of colours) {
+        try {
+            CSS.registerProperty({name, syntax: "<color>", inherits: true, initialValue: "gray"});
+        } catch { /* already done, or an older browser */ }
+    }
+    setTimeout(() => {
+        document.body.style.transition = colours.map((name) => name + " .9s").join(", ");
+    }, 300);
+}"""
+# The switch plays a sunset or a sunrise (see style.css); the page changes its own
+# colours halfway, at dusk. Pressing it again meanwhile skips to the end.
+SWITCH_LOOK_JS = """() => {
+    if (window.finishSky) return window.finishSky();
+    const body = document.body, dark = !body.classList.contains("dark");
+    localStorage.setItem("transcriber-look", dark ? "dark" : "light");
+    const change = () => body.classList.toggle("dark", dark);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+    body.classList.add(dark ? "setting" : "rising");
+    const timers = [setTimeout(change, dark ? 2600 : 3400), setTimeout(() => window.finishSky(), 6050)];
+    window.finishSky = () => {
+        timers.forEach(clearTimeout);
+        change();
+        body.classList.remove("setting", "rising");
+        window.finishSky = null;
+    };
+}"""
+
+# While it works, the bird sits on a wire and moves along it with the percentage.
+MOVE_BIRD_JS = """(status) => {
+    const wire = document.querySelector("#wire"), done = /(\\d+)%/.exec(status || "");
+    if (done) wire.style.setProperty("--done", done[1] / 100);
+    else if (!/^Working out/.test(status || "")) wire.style.setProperty("--done", 0);
+}"""
+
+with gr.Blocks(title="Chiriku", fill_width=True) as demo:
+    gr.HTML(read_asset("scene.html"), elem_id="scene")
+    gr.HTML(f"""<div class="row">{read_asset("bird.svg")}<div><h1>Chiriku</h1>
+        <p>Turns recordings into text, privately on your computer.</p>
+        </div></div>""", elem_id="masthead")
+    look_btn = gr.Button("Change between day and night", elem_id="look", size="sm")
+
+    with gr.Column(elem_id="card"):
+        step_title(1, "Add your recording")
+        audio_input = gr.File(
+            show_label=False, elem_id="recording", height=130,
+            file_types=[".mp3", ".wav", ".m4a", ".flac", ".ogg", ".oga",
+                        ".opus", ".aac", ".wma", ".amr", ".aiff", ".aif",
+                        ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm",
+                        ".wmv", ".flv", ".mpg", ".mpeg", ".3gp"],
+        )
+        step_title(2, "Choose the language")
+        language = gr.Dropdown(
+            LANGUAGES, value="", label="Language spoken", show_label=False,
+            elem_id="language",
+        )
+        with gr.Accordion("More options: speakers, subtitles, names", open=False,
+                          elem_id="more"):
+            output_format = gr.Radio(
+                [("Plain text", "Plain text"),
+                 ("Text with times", "Timestamped text"),
+                 ("Subtitles (.srt)", "SRT subtitles")],
+                value="Plain text", label="Save as",
             )
-        with gr.Column(scale=2):
-            model_size = gr.Dropdown(
-                ["tiny", "base", "small", "medium", "large-v3"],
-                value="small", label="Model size",
-                info="larger = more accurate, slower",
+            enable_diarization = gr.Checkbox(
+                label="Label who is speaking", value=False
             )
-            speed_choice = gr.Dropdown(
-                list(SPEED_PRESETS.keys()),
-                value=list(SPEED_PRESETS.keys())[1],
-                label="Speed mode",
-            )
-            language = gr.Dropdown(
-                LANGUAGES, value="", label="Language",
-                info="type to search",
+            num_speakers = gr.Number(
+                label="How many people speak?", visible=False,
+                info="More reliable if you enter it. 0 works it out for you",
+                value=0, minimum=0, maximum=20, precision=0,
             )
             names = gr.Textbox(
-                label="Names and special terms (optional)",
-                placeholder="e.g. Mbeumo, De Ligt, Lammens",
-                info="helps with spelling; separate with commas",
+                label="Names and special terms",
+                placeholder="e.g. Wanjiku, Nakuru, M-Pesa",
+                info="Helps with spelling. Separate them with commas",
                 max_lines=2,
             )
-            output_format = gr.Radio(
-                ["Plain text", "Timestamped text", "SRT subtitles"],
-                value="Plain text", label="Output format",
+            model_size = gr.Dropdown(
+                [(f"{label} ({size} download)", name)
+                 for name, (label, size) in MODELS.items()],
+                value=DEFAULT_MODEL, label="Speech model",
+                info="Downloaded once, the first time you use it",
             )
+            with gr.Accordion("Fine tuning", open=False):
+                speed_choice = gr.Radio(
+                    list(zip(("Most careful", "Balanced", "Fastest"),
+                             SPEED_PRESETS)),
+                    value=list(SPEED_PRESETS)[1],
+                    label="Speed or accuracy",
+                )
+                vad_silence_ms = gr.Number(
+                    label="Pause that starts a new segment (milliseconds)",
+                    value=DEFAULT_VAD_SILENCE_MS,
+                    minimum=50, maximum=2000, precision=0,
+                    info="Lower gives more, shorter segments",
+                )
+                vad_pad_ms = gr.Number(
+                    label="Audio kept around speech (milliseconds)",
+                    value=DEFAULT_VAD_PAD_MS,
+                    minimum=0, maximum=500, precision=0,
+                    info="Raise it if the start or end of words is cut off",
+                )
+        step_title(3, "Get your text")
+        run_btn = gr.Button("Transcribe", variant="primary", elem_id="go")
+        cancel_btn = gr.Button("Cancel", variant="stop", visible=False,
+                               elem_id="stop")
 
-    with gr.Accordion("Speaker identification — who said what", open=False):
-        gr.Markdown(
-            "Labels each speaker as SPEAKER_00, SPEAKER_01, etc.\n\n"
-            "**No token or internet needed** — uses MFCC voice fingerprinting + "
-            "clustering, runs fully offline."
+    with gr.Column(elem_id="result"):
+        status_text = gr.Markdown("", elem_id="status")
+        gr.HTML(f"""<svg class="line" viewBox="0 0 100 10" preserveAspectRatio="none"
+            aria-hidden="true"><path d="M0 1Q50 13 100 1"/></svg>
+            <div class="perch">{read_asset("bird.svg")}</div>""", elem_id="wire")
+        output_text = gr.Textbox(
+            label="Your transcript", lines=4, max_lines=24, interactive=False,
+            elem_id="transcript", buttons=["copy"],
+            placeholder="Your words will appear here.",
         )
-        enable_diarization = gr.Checkbox(
-            label="Enable speaker identification", value=False
-        )
-        num_speakers = gr.Number(
-            label="Number of speakers (0 = auto-detect)",
-            value=0, minimum=0, maximum=20, precision=0,
-        )
-
-    with gr.Accordion("Advanced (VAD / performance)", open=False):
-        vad_silence_ms = gr.Number(
-            label="Min silence to split (ms)", value=DEFAULT_VAD_SILENCE_MS,
-            minimum=50, maximum=2000, precision=0,
-            info="Lower = more, shorter segments. Higher = fewer, longer ones.",
-        )
-        vad_pad_ms = gr.Number(
-            label="Speech padding (ms)", value=DEFAULT_VAD_PAD_MS,
-            minimum=0, maximum=500, precision=0,
-            info="Audio kept around each speech segment to avoid clipping.",
+        download_file = gr.DownloadButton(
+            "Download transcript", interactive=False, elem_id="save",
         )
 
-    with gr.Row():
-        run_btn = gr.Button("Transcribe", variant="primary", elem_id="run-btn")
-        cancel_btn = gr.Button("Cancel", variant="stop")
-
-    output_text = gr.Textbox(label="Transcript", lines=18, interactive=False)
-    download_file = gr.File(label="Download transcript")
+    gr.HTML("<p>Chiriku is Swahili for a finch, and for someone who talks a lot. "
+            "This one listens, and writes it down.</p>", elem_id="meaning")
 
     inputs = [audio_input, model_size, speed_choice, language,
               output_format, enable_diarization, num_speakers,
               vad_silence_ms, vad_pad_ms, names]
+    quick = dict(queue=False, api_visibility="private")
 
+    demo.load(fn=None, js=LOAD_LOOK_JS)
+    look_btn.click(fn=None, js=SWITCH_LOOK_JS)
+    status_text.change(fn=None, inputs=status_text, js=MOVE_BIRD_JS)
+    enable_diarization.change(
+        lambda on: gr.update(visible=on), enable_diarization, num_speakers, **quick)
+
+    # Cancel is only shown while there is something to cancel.
+    run_btn.click(lambda: (gr.update(interactive=False), gr.update(visible=True)),
+                  None, [download_file, cancel_btn], **quick)
     run_event = run_btn.click(
         fn=run_transcription,
         inputs=inputs,
-        outputs=[output_text, download_file],
+        outputs=[status_text, output_text, download_file],
+        show_progress="hidden",  # it would cover the text; the status line shows it
         concurrency_limit=Config.MAX_CONCURRENT,
     )
-    cancel_btn.click(fn=None, cancels=[run_event])
-
-    gr.Markdown(
-        "---\nFirst use of each model downloads its weights (~500 MB for `small`). "
-        "Every run after is fully offline. Partial results stream live while "
-        "transcribing."
-    )
+    run_event.then(
+        lambda path: (gr.update(interactive=bool(path)), gr.update(visible=False)),
+        download_file, [download_file, cancel_btn], **quick)
+    cancel_btn.click(lambda: gr.update(visible=False), None, cancel_btn,
+                     cancels=[run_event], **quick)
 
 
 def main():
@@ -881,7 +1113,8 @@ def main():
         share=False, server_name=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"),
         # Port: GRADIO_SERVER_PORT if set, else the first free one from 7860 up,
         # so opening the app twice works.
-        theme=theme, css=css,
+        theme=make_theme(), css=load_css(), footer_links=[],
+        favicon_path=ASSETS / "icon.ico",
         inbrowser=getattr(sys, "frozen", False) and
                   os.environ.get("TRANSCRIBER_NO_BROWSER") != "1",
         # Prevent queue from silently dropping long jobs; allow one active +

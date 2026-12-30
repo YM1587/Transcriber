@@ -10,7 +10,7 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 
-binary = Path("dist/FreeTranscriber/FreeTranscriber")
+binary = Path("dist/Chiriku/Chiriku")
 if sys.platform == "win32":
     binary = binary.with_suffix(".exe")
 if not binary.is_file():
@@ -36,7 +36,7 @@ try:
             raise RuntimeError(f"Executable exited with code {process.returncode}")
         try:
             with urlopen("http://127.0.0.1:7860/", timeout=2) as response:
-                if response.status == 200 and b"Free Transcriber" in response.read():
+                if response.status == 200 and b"Chiriku" in response.read():
                     print("Desktop bundle served its local UI successfully")
                     break
         except (URLError, TimeoutError):

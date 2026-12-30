@@ -1,0 +1,12 @@
+<svg class="bird" viewBox="0 0 120 96" aria-hidden="true">
+<g class="song" fill="none" stroke="#f2b84b" stroke-width="4" stroke-linecap="round"><path d="M94 30q6 8 0 16"/><path d="M103 24q10 14 0 28"/><path d="M112 18q14 20 0 40"/></g>
+<path d="M14 52 L2 40 Q4 58 18 64Z" fill="#7f93dc"/>
+<ellipse cx="46" cy="54" rx="34" ry="30" fill="#93a6ea"/>
+<ellipse cx="54" cy="64" rx="22" ry="18" fill="#fff6e6"/>
+<path d="M22 50q14-10 24 4q-6 18-22 10z" fill="#7488d6"/>
+<path d="M77 40l13-5-9 9z" fill="#f2a14b"/><path d="M78 46l10 4-11 2z" fill="#e58d38"/>
+<g class="eye"><circle cx="64" cy="42" r="4.6" fill="#2f3a63"/><circle cx="65.6" cy="40.4" r="1.5" fill="#fff"/></g>
+<circle cx="66" cy="53" r="4.5" fill="#f7b9b4"/>
+<path d="M44 26q2-10 9-11q-3 5-1 9" fill="#7488d6"/>
+<path d="M40 83v9m-5 0h10M56 83v9m-5 0h10" stroke="#e58d38" stroke-width="3" stroke-linecap="round" fill="none"/>
+</svg>

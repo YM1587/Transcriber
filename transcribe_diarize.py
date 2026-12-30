@@ -278,8 +278,9 @@ def main() -> None:
     parser.add_argument("input", help="Audio or video file")
     parser.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"),
                         help="HuggingFace token (or set HF_TOKEN env variable)")
-    parser.add_argument("--model", default="small",
-                        choices=["tiny", "base", "small", "medium", "large-v3"])
+    parser.add_argument("--model", default="large-v3-turbo",
+                        choices=["tiny", "base", "small", "medium", "large-v3",
+                                 "large-v3-turbo"])
     parser.add_argument("--mode", default="fast",
                         choices=["quality", "fast", "turbo"])
     parser.add_argument("--language", default=None)

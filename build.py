@@ -14,7 +14,7 @@ def check_dependencies():
 
 def build_executable():
     """Build the standalone executable."""
-    print("Building standalone executable for Free Transcriber...")
+    print("Building standalone executable for Chiriku...")
     
     # Path to the main application
     app_path = "app.py"
@@ -28,12 +28,14 @@ def build_executable():
         sys.executable,
         "-m",
         "PyInstaller",
-        "--name=FreeTranscriber",
+        "--name=Chiriku",
         "--noconfirm",          # Overwrite output directory without confirming
         "--clean",              # Clean PyInstaller cache
         "--onedir",             # Create a one-folder bundle containing an executable
         # Note: --onefile is not recommended for gradio/whisper as it unpacks 
         # hundreds of megabytes on every run, making it extremely slow to start.
+        f"--add-data={os.path.abspath('transcriber_assets')}{os.pathsep}transcriber_assets",
+        f"--icon={os.path.abspath('transcriber_assets/icon.ico')}",
         "--collect-all=faster_whisper", 
         "--collect-all=gradio",
         "--collect-all=librosa",
@@ -54,9 +56,9 @@ def build_executable():
         print("\n" + "="*50)
         print("Build successful!")
         if sys.platform.startswith("win"):
-            print("Executable is located in: dist\\FreeTranscriber\\FreeTranscriber.exe")
+            print("Executable is located in: dist\\Chiriku\\Chiriku.exe")
         else:
-            print("Executable is located in: dist/FreeTranscriber/FreeTranscriber")
+            print("Executable is located in: dist/Chiriku/Chiriku")
         print("="*50)
     except subprocess.CalledProcessError as e:
         print(f"\nBuild failed with error code: {e.returncode}")

@@ -1,5 +1,5 @@
 # ──────────────────────────────────────────────
-# Transcribe v2 — Free Transcriber Web UI (optimized)
+# Transcribe v2 — Chiriku Web UI (optimized)
 # Build:  docker build -t transcribe-v2 .
 # Run:    docker run -p 7860:7860 -v whisper-models:/root/.cache/huggingface transcribe-v2
 # ──────────────────────────────────────────────
@@ -26,7 +26,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application source files
 COPY app.py .
+COPY swahili.py .
 COPY transcribe_diarize.py .
+COPY transcriber_assets ./transcriber_assets
 
 # Expose the Gradio port
 EXPOSE 7860
