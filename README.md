@@ -76,4 +76,4 @@ docker run -p 7860:7860 -v whisper-models:/root/.cache/huggingface free-transcri
 | `TRANSCRIBER_RESULT_CACHE` | `8` | Number of recent results cached in memory. |
 | `TRANSCRIBER_LOG_LEVEL` | `INFO` | Logging level. |
 
-The source code is available under the [MIT license](LICENSE).
+The source code is available under the [MIT license](LICENSE). The Swahili model is a converted copy of [BuzzASR/swahili](https://huggingface.co/BuzzASR/swahili) by the BuzzASR authors, also under the MIT license.
