@@ -11,6 +11,7 @@ import soundfile as sf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import app
+import swahili
 import transcribe_diarize as cli
 
 SR = 16000
@@ -355,3 +356,86 @@ def test_progress_is_reported_while_text_arrives(wav, model):
     assert "Writing down what is said… 17%" in messages
     assert messages[-2] == "Working out who is speaking…"
     assert "line 5" in updates[-2][1]
+
+
+def word(start, end, text):
+    return SimpleNamespace(start=start, end=end, word=text)
+
+
+def test_swahili_uses_its_own_model(wav, model, monkeypatch):
+    used = []
+    stub = app.get_model("x")
+    monkeypatch.setattr(app, "get_model", lambda size: used.append(size) or stub)
+    run(wav, lang="sw", size=app.DEFAULT_MODEL)
+    run(wav, lang="sw", size="small")
+    run(wav, "Timestamped text", lang="", size="swahili")
+    run(wav, lang="en", size=app.DEFAULT_MODEL)
+    assert used == ["swahili", "small", "swahili", app.DEFAULT_MODEL]
+    assert "only knows Swahili" in run(wav, lang="en", size="swahili")[0]
+
+
+def test_swahili_falls_back_when_the_download_fails(wav, model, monkeypatch):
+    def broken():
+        yield 0.25
+        raise OSError("no internet")
+
+    monkeypatch.setattr(app, "is_downloaded", lambda size: size != "swahili")
+    monkeypatch.setattr(swahili, "download", broken)
+    updates = list(app.run_transcription(
+        wav, app.DEFAULT_MODEL, list(app.SPEED_PRESETS)[1], "sw", "Plain text",
+        False, 0, 300, 200))
+    assert any(status.endswith("25%") for status, _, _ in updates)
+    assert "general one was used" in updates[-1][0] and "line 5" in updates[-1][1]
+
+
+def test_swahili_download_resumes_and_checks_files(tmp_path, monkeypatch):
+    import hashlib
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    data, asked = bytes(range(256)) * 9000, []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            start = int(self.headers.get("Range", "bytes=0-")[6:-1])
+            asked.append(start)
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start:])
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(swahili, "URL", f"http://127.0.0.1:{server.server_port}/")
+        monkeypatch.setattr(swahili, "FOLDER", tmp_path)
+        good = hashlib.sha256(data).hexdigest()
+        monkeypatch.setattr(swahili, "FILES", {"model.bin": (len(data), good)})
+        monkeypatch.setattr(swahili, "TOTAL_BYTES", len(data))
+        (tmp_path / "model.bin.part").write_bytes(data[:1000])
+        assert not swahili.is_downloaded()
+        assert list(swahili.download())[-1] == 1
+        assert asked == [1000] and swahili.is_downloaded()
+        assert (tmp_path / "model.bin").read_bytes() == data
+
+        monkeypatch.setattr(swahili, "FILES", {"other.bin": (len(data), "0" * 64)})
+        with pytest.raises(OSError, match="damaged"):
+            list(swahili.download())
+        assert not list(tmp_path.glob("other*"))
+    finally:
+        server.shutdown()
+
+
+def test_swahili_passages_are_cut_into_lines():
+    words = [word(0, .5, " Habari"), word(.5, 1, " yako."), word(1.1, 1.5, " Nzuri"),
+             word(3, 3.4, " sana")]
+    lines = list(swahili.split_into_lines([SimpleNamespace(words=words),
+                                           SimpleNamespace(words=None)]))
+    assert [(l.start, l.end, l.text) for l in lines] == [
+        (0, 1, " Habari yako."), (1.1, 1.5, " Nzuri"), (3, 3.4, " sana")]
+    long = [word(i, i + 1, " neno") for i in range(20)]
+    assert all(l.end - l.start <= 7 for l in swahili.split_into_lines(
+        [SimpleNamespace(words=long)]))

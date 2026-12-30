@@ -49,7 +49,7 @@ build = [
 transcriber-web = "app:main"
 
 [tool.setuptools]
-py-modules = ["app", "transcribe_diarize"]
+py-modules = ["app", "swahili", "transcribe_diarize"]
 packages = ["transcriber_assets"]
 
 [tool.setuptools.package-data]

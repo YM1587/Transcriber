@@ -70,9 +70,12 @@ os.environ.setdefault("GRADIO_TEMP_DIR", os.path.join(SESSION_DIR, "gradio"))
 import numpy as np
 import ctranslate2
 import gradio as gr
+import httpx
 from faster_whisper import WhisperModel, download_model
 import imageio_ffmpeg
 import soundfile as sf
+
+import swahili
 
 ASSETS = Path(__file__).resolve().parent / "transcriber_assets"
 
@@ -103,6 +106,7 @@ SPEED_PRESETS = {
 # Speech models offered in the UI: name -> (label, download size).
 MODELS = {
     "large-v3-turbo": ("Recommended", "1.6 GB"),
+    "swahili": ("Swahili only", "1.6 GB"),
     "large-v3": ("Largest and slowest", "3 GB"),
     "small": ("Small, for older computers", "500 MB"),
     "base": ("Very small, for rough drafts", "150 MB"),
@@ -242,6 +246,8 @@ def log_event(event: str, **fields) -> None:
 
 def is_downloaded(size: str) -> bool:
     """Whether a model is already on this computer."""
+    if size == "swahili":
+        return swahili.is_downloaded()
     try:
         download_model(size, local_files_only=True)
         return True
@@ -265,12 +271,16 @@ def load_model(size: str) -> Tuple[WhisperModel, str]:
     for n, (device, compute_type) in enumerate(attempts, 1):
         try:
             # Without a worker per allowed job, one model serializes its callers.
-            model = WhisperModel(size, device=device, compute_type=compute_type,
+            source = str(swahili.FOLDER) if size == "swahili" else size
+            model = WhisperModel(source, device=device, compute_type=compute_type,
                                  num_workers=Config.MAX_CONCURRENT)
             if device == "cuda":
                 # Missing CUDA libraries only show up on first use, so use it now.
                 silence = np.zeros(Config.SR, dtype=np.float32)
-                list(model.transcribe(silence, language="en", beam_size=1)[0])
+                list(model.transcribe(silence, language="en", beam_size=1,
+                                      max_new_tokens=1)[0])
+            if size == "swahili":
+                model = swahili.SwahiliModel(model)
             return model, device
         except (RuntimeError, ValueError) as e:
             if n == len(attempts):
@@ -656,6 +666,14 @@ def run_transcription(
         yield ("Cantonese needs a larger model. Under Speech model, choose "
                f"{MODELS[DEFAULT_MODEL][0]}."), "", None
         return
+    if lang == "sw" and model_size == DEFAULT_MODEL:
+        model_size = "swahili"
+    elif model_size == "swahili" and lang not in (None, "sw"):
+        yield ("The Swahili model only knows Swahili. Under Speech model, choose "
+               f"{MODELS[DEFAULT_MODEL][0]}."), "", None
+        return
+    if model_size == "swahili":
+        lang = "sw"
     # A cleared number field arrives as None.
     if vad_silence_ms is None:
         vad_silence_ms = DEFAULT_VAD_SILENCE_MS
@@ -722,6 +740,21 @@ def _transcribe_stream(
             return
 
         # 2) Load model (cached) and start transcription.
+        model_note = ""
+        if model_size == "swahili" and not is_downloaded(model_size):
+            message = "Downloading the Swahili speech model (1.6 GB, only once)…"
+            yield message, "", None
+            try:
+                shown = -1
+                for share in swahili.download():
+                    if int(share * 100) > shown:
+                        shown = int(share * 100)
+                        yield f"{message} {shown}%", "", None
+            except (OSError, httpx.HTTPError) as e:
+                log_event("swahili_download_failed", error=str(e))
+                model_size = DEFAULT_MODEL
+                model_note = (" The Swahili model could not be downloaded, so the "
+                              "general one was used. It makes more mistakes in Swahili.")
         if is_downloaded(model_size):
             yield "Getting the speech model ready…", "", None
         else:
@@ -824,9 +857,10 @@ def _transcribe_stream(
         if diar_error:
             status += (f" Speaker identification failed: {diar_error}. "
                        "Showing the transcript without speaker labels.")
+        status += model_note
 
         # Cache for instant re-runs.
-        if cache_key[0] is not None and not diar_error:
+        if cache_key[0] is not None and not diar_error and not model_note:
             _result_cache.put(cache_key, (status, transcript_text, stable_path))
 
         log_event("request_done",
